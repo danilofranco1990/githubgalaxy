@@ -1,0 +1,44 @@
+# Dependencias
+node_modules/
+.pnpm-store/
+
+# Build
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Ambiente e segredos
+.env
+.env.*
+!.env.example
+
+# Configuracao local do Claude Code
+# Excluido do repo publico por dois motivos:
+#  - settings.local.json guarda regras de permissao com credenciais em texto claro
+#  - skills/ e agents/ aqui sao copias locais que referenciam outros projetos privados
+# Para versionar tooling de agente neste repo, adicionar arquivos especificos com git add -f
+.claude/
+
+# Dados do pipeline (GH Archive baixado, tiles gerados)
+data/
+tmp/
+*.json.gz
+*.bin
+
+# Logs e cobertura
+*.log
+npm-debug.log*
+coverage/
+.nyc_output/
+
+# Infra local
+infra/docker/volumes/
+
+# Editores e SO
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
