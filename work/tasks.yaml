@@ -78,7 +78,13 @@ tasks:
       - packages/schema/src/entities.ts
       - packages/schema/src/constants.ts
       - packages/schema/src/index.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-002
+    completedAt: 2026-07-29T19:40:00-03:00
+    riskNotes:
+      - "task.verify usa `pnpm --filter`, que o CLAUDE.md lista como armadilha (esconde quebra de contrato em quem depende). Executado tambem com `pnpm -r`; nao divergiram porque os consumidores ainda sao placeholders."
+      - "COLOR_CLASS/BRIGHTNESS_CLASS e seus tipos ficaram em constants.ts (nao em classification.ts, como o plano esboca), porque STAR_COLORS precisa ser tipado por ColorClass. GU-003 deve IMPORTAR esses tipos, nunca redeclarar."
+
 
   - id: GU-003
     agent: data-engineer
