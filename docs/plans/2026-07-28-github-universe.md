@@ -4,9 +4,11 @@
 
 **Goal:** Renderizar todo o GitHub publico como um universo 3D navegavel, onde cada dev e uma estrela cuja cor codifica historico de commits e cujo brilho codifica atividade recente.
 
-**Architecture:** GH Archive (eventos publicos desde 2011) e ingerido continuamente em ClickHouse proprio; materialized views produzem metricas por dev; um spatializer converte metricas em posicoes 3D via forcas + angulo dourado; um tiler grava octree de tiles binarios no S3/CDN; o browser faz streaming dos tiles do viewport e renderiza com GPU instancing. Postgres serve detalhe por chave (perfil, repos, orgs) sob demanda.
+**Architecture:** GH Archive (eventos publicos desde 2011) e ingerido em ClickHouse **na maquina local**; materialized views produzem metricas por dev; um spatializer converte metricas em posicoes 3D via forcas + angulo dourado; um tiler grava octree de tiles binarios no Cloudflare R2; o browser faz streaming dos tiles do viewport e renderiza com GPU instancing. Detalhe do dev e indice de busca sao **arquivos estaticos** no R2. **Nao existe servidor de aplicacao** — o pipeline e um build, nao um servico.
 
-**Tech Stack:** TypeScript ponta a ponta · pnpm workspaces · ClickHouse · PostgreSQL · Redis · S3/R2 · Next.js 16.2 (App Router) · React Three Fiber + Three.js + GLSL · Zustand · Fastify · Vitest · Playwright · GitHub Actions
+**Tech Stack:** TypeScript ponta a ponta · pnpm workspaces · ClickHouse (build local) · PostgreSQL (build local) · Cloudflare R2 + Pages · Next.js 16.2 (App Router) · React Three Fiber + Three.js + GLSL · Zustand · Vitest · Playwright
+
+**Custo recorrente:** R$0 — ver `ADR-20260728-hospedagem`. · GitHub Actions
 
 **Escala alvo:** ~30M devs ativos, ~9B eventos, ~50M repos.
 
@@ -39,17 +41,11 @@ Definida em ADR-monorepo-pnpm-typescript. Cada arquivo tem uma responsabilidade;
 ```
 githubgalaxy/
 ├── apps/
-│   ├── web/                          [Squad Interface]
-│   │   ├── app/page.tsx              shell: canvas + HUD
-│   │   ├── app/api/                  route handlers de proxy/edge
-│   │   ├── components/hud/           busca, filtros, lentes, painel de detalhe
-│   │   └── lib/store.ts              Zustand: camera, selecao, lente, filtros
-│   └── api/                          [Squad Infra]
-│       ├── src/server.ts             bootstrap Fastify
-│       ├── src/routes/devs.ts        GET /api/devs/:id, /api/devs/:id/planets
-│       ├── src/routes/search.ts      GET /api/search?q=
-│       ├── src/routes/webhooks.ts    POST /api/webhooks/github
-│       └── src/plugins/              redis, pg, rate-limit
+│   └── web/                          [Squad Interface] — unico app; NAO existe apps/api
+│       ├── app/page.tsx              shell: canvas + HUD
+│       ├── components/hud/           busca, filtros, lentes, painel de detalhe
+│       ├── lib/search.ts             busca: shard estatico + fuzzy local
+│       └── lib/store.ts              Zustand: camera, selecao, lente, filtros
 ├── packages/
 │   ├── schema/                       [CONTRATO — muda com RFC entre squads]
 │   │   ├── src/entities.ts           Star, Galaxy, Planet, Moon, Org
@@ -63,8 +59,9 @@ githubgalaxy/
 │   │   ├── src/aggregate/            queries ClickHouse -> Postgres
 │   │   ├── src/classify/             aplica schema/classification em massa
 │   │   ├── src/spatialize/           forcas, angulo dourado, Perlin, worker_threads
-│   │   ├── src/tile/                 octree builder + writer S3
-│   │   └── src/cli.ts                comandos: ingest, enrich, build-universe
+│   │   ├── src/tile/                 octree builder + writer R2
+│   │   ├── src/publish/              shards de detalhe, indice de busca, feed de eventos
+│   │   └── src/cli.ts                comandos: ingest, enrich, build-universe, update
 │   ├── universe/                     [Squad Universo]
 │   │   ├── src/Canvas.tsx            root R3F
 │   │   ├── src/octree/               TileLoader, LRU cache, frustum culling
@@ -160,7 +157,7 @@ Schema Zod validado no boot do cliente. Estrutura completa em ADR-tiles-binarios
 
 ## Camadas e ordem de execucao
 
-75 tasks em 13 camadas. Dentro de uma camada as tasks correm em paralelo; entre camadas ha dependencia real de dados, nao de conveniencia.
+76 tasks em 13 camadas (74 `TODO` + 2 `DEFERRED`). Dentro de uma camada as tasks correm em paralelo; entre camadas ha dependencia real de dados, nao de conveniencia.
 
 | Camada | Escopo | Squad | Bloqueia |
 |--------|--------|-------|----------|
@@ -171,12 +168,14 @@ Schema Zod validado no boot do cliente. Estrutura completa em ADR-tiles-binarios
 | **L4** | Classificacao: cor, brilho, galaxia, nebulosas, constelacoes | Dados | L5 |
 | **L5** | Spatializer (forcas, angulo dourado, Perlin) | Dados | L6 |
 | **L6** | Octree + tiles binarios + publicacao S3 | Dados | L8 |
-| **L7** | API de serving (detalhe, busca) | Infra | L10 |
+| **L7** | Artefatos estaticos de consulta (shards de detalhe, indice de busca) | Dados | L10 |
 | **L8** | Motor 3D: streaming de tiles, LOD, shaders | Universo | L9 |
 | **L9** | Camera, niveis de zoom, fly-to | Universo | L10 |
 | **L10** | HUD: busca, filtros, 6 lentes, painel de detalhe | Interface | — |
-| **L11** | Real-time: webhooks, cometas, flashes | Infra + Universo | — |
-| **L12** | Deploy, observabilidade, custo | Infra | — |
+| **L11** | Eventos recentes: feed estatico, cometas, flashes | Universo | — |
+| **L12** | Build local, publicacao, observabilidade | Infra | — |
+
+> **L11 mudou de natureza.** O real-time por webhook do SDD Secao 15 exige um servidor recebendo POSTs e mantendo WebSockets abertos. Sem servidor, `GU-1101` e `GU-1102` estao `DEFERRED` e `GU-1105` entrega o efeito visivel via feed estatico periodico. Isso **nao e tempo real** e a UI nao pode chamar assim.
 
 ### Paralelismo entre squads
 
@@ -202,7 +201,8 @@ Riscos herdados do SDD Secao 16 permanecem. Estes sao os **novos**, criados pela
 
 | ID | Risco | Prob. | Impacto | Mitigacao | Task |
 |----|-------|-------|---------|-----------|------|
-| **R-01** | **Custo de infra sem receita.** ClickHouse ~500GB + Postgres ~300GB + egress de CDN para 30M estrelas. SDD Secao 18.8 (monetizacao) segue em aberto — nao ha orcamento definido para um custo que agora e mensal e nao-trivial. | Alta | Projeto para por falta de pagamento | Medicao de custo real ao fim de L1 (L1-08) **antes** de comprometer com o backfill completo. Se estourar o teto, cair para janela de 24 meses em vez de 2011. | L1-08, L12-06 |
+| **R-01** | ~~Custo de infra sem receita~~ — **NEUTRALIZADO** por `ADR-20260728-hospedagem`: build local + entrega estatica, custo recorrente zero. `GU-108` continua valendo, mas como gate de **tempo e disco**, nao de dinheiro. | — | — | — | GU-108 |
+| **R-10** | **O build depende de uma maquina pessoal.** Sem cron em servidor, o universo so atualiza quando o owner roda o pipeline. Envelhece em silencio. | Alta | Universo desatualizado sem ninguem perceber | Idade do snapshot visivel na UI (GU-1006); relatorio de idade ao fim de cada execucao (GU-1203) | GU-1006, GU-1203 |
 | **R-02** | Backfill de ~130k arquivos horarios falha no meio e reinicia do zero | Alta | Dias de trabalho perdidos | Checkpoint por arquivo em `pipeline_runs`; ingest idempotente por `(date, hour)`; retomada automatica | L1-03 |
 | **R-03** | **Metrica enganosa**: "commits totais" e na verdade "commits publicos desde 2011-02-12". Usuario le como total de carreira. | Alta | Perda de credibilidade do produto | Rotulo explicito no painel de detalhe e no onboarding: "commits publicos desde fev/2011" | L10-09 |
 | **R-04** | Cobertura de linguagem baixa deixa boa parte do universo em `unknown` | Media | Universo cinza, galaxias vazias | Gate de release `language_coverage_pct >= 85%`; metrica visivel no HUD | L2-05, L10-08 |

@@ -10,16 +10,17 @@ Registro cronologico das decisoes arquiteturais. Cada ADR e imutavel depois de A
 | [ADR-20260728-tiles-binarios-octree](ADR-20260728-tiles-binarios-octree.md) | Octree de tiles binarios substitui o snapshot JSON unico | ACCEPTED | Substitui SDD Secao 12 |
 | [ADR-20260728-atribuicao-de-linguagem](ADR-20260728-atribuicao-de-linguagem.md) | Atribuicao de galaxia por cobertura ponderada de eventos | ACCEPTED | Reescreve SDD Secao 6 passo 2 |
 | [ADR-20260728-monorepo-pnpm-typescript](ADR-20260728-monorepo-pnpm-typescript.md) | Monorepo pnpm com TypeScript ponta a ponta | ACCEPTED | Resolve SDD Secao 18.1 |
+| [ADR-20260728-hospedagem](ADR-20260728-hospedagem.md) | Build local, entrega estatica — sem servidor | ACCEPTED | Resolve SDD Secao 18.2; emenda ADR-divisao-de-armazenamento |
 
 ## Decisoes da Secao 18 do SDD
 
 | # | Decisao pendente | Status |
 |---|------------------|--------|
 | 1 | Linguagem do pipeline ETL | **RESOLVIDA** — TypeScript (ADR-monorepo) |
-| 2 | Hospedagem do backend (Railway vs Fly.io) | **ABERTA** — decidir em L12-01. ClickHouse muda o calculo: precisa de disco persistente, o que exclui a maioria dos free tiers |
+| 2 | Hospedagem do backend (Railway vs Fly.io) | **RESOLVIDA** — nao ha backend. Build na maquina local, entrega estatica em Cloudflare R2 + Pages (ADR-hospedagem) |
 | 3 | Banco relacional no MVP | **RESOLVIDA** — Postgres + ClickHouse + Redis + S3 (ADR-divisao-de-armazenamento) |
 | 4 | Autenticacao de usuarios | **ABERTA** — nao bloqueia L0-L11. Universo e 100% anonimo para leitura; login so seria necessario para features de personalizacao |
 | 5 | Frequencia do snapshot | **RESOLVIDA POR CONSEQUENCIA** — ingestao horaria continua (GH Archive publica de hora em hora); rebuild de tiles diario. Ver L1-04 e L6-05 |
 | 6 | Selecao dos 10k devs iniciais | **OBSOLETA** — nao ha selecao; o universo e completo (ADR-escala-github-completo) |
 | 7 | Multiplas plataformas (desktop/mobile) | **ABERTA** — fora de escopo de L0-L12. WebGL2 e o alvo unico |
-| 8 | Monetizacao | **ABERTA** — nao bloqueia a arquitetura tecnica, mas bloqueia o orcamento de infra (ver risco R-01 no plano) |
+| 8 | Monetizacao | **ABERTA** — deixou de ser bloqueio tecnico: com custo recorrente zero (ADR-hospedagem), o risco R-01 foi neutralizado |

@@ -38,7 +38,8 @@ tasks:
     dependsOn: []
     acceptance:
       - "pnpm-workspace.yaml declara: apps/*, packages/*"
-      - "Existem os pacotes vazios mas compilaveis: packages/schema, packages/pipeline, packages/universe, packages/config, apps/web, apps/api"
+      - "Existem os pacotes vazios mas compilaveis: packages/schema, packages/pipeline, packages/universe, packages/config, apps/web"
+      - "NAO criar apps/api — nao existe servidor de aplicacao neste projeto (ADR-20260728-hospedagem)"
       - "packages/config exporta tsconfig.base.json com strict:true, noUncheckedIndexedAccess:true, target ES2022, moduleResolution bundler"
       - "Todo pacote estende packages/config/tsconfig.base.json"
       - "Dependencias internas usam protocolo workspace:* (nao versao semver)"
@@ -856,64 +857,71 @@ tasks:
       - "Sem essa ferramenta, depurar um tile corrompido em producao e as cegas (ADR-tiles: nao da para abrir um tile no editor)"
 
   # ================================================================
-  # L7 — API de serving  [Squad Infra]
+  # L7 — Artefatos estaticos de consulta  [Squad Dados]
+  # Substitui a antiga "API de serving". Ver ADR-20260728-hospedagem:
+  # nao existe servidor de aplicacao neste projeto.
   # ================================================================
 
   - id: GU-701
-    agent: release-devops
-    title: Bootstrap do Fastify com plugins de pg, redis e observabilidade
-    dependsOn: [GU-001, GU-007]
+    agent: data-engineer
+    title: Shards estaticos de detalhe de desenvolvedor
+    dependsOn: [GU-303, GU-304, GU-603]
     acceptance:
-      - "apps/api sobe com Fastify, graceful shutdown e health check em /health"
-      - "Plugins: @fastify/postgres (pool dimensionado), redis, cors, helmet, compress"
-      - "Logging estruturado (pino) com request id"
-      - "Config validada por Zod no boot — variavel de ambiente faltando derruba o processo imediatamente, nao em runtime"
-      - "/health verifica conectividade real com Postgres e Redis"
-      - "Teste de integracao subindo o servidor e batendo em /health"
+      - "Gera /devs/{version}/{devId mod 4096}.json — ~7.300 devs por shard, ~4096 shards"
+      - "Cada entrada traz: login, name, avatar_url, metricas, orgs, languages_percentages e os 12 meses de historico (alimenta as lentes Ascensao e Supernova)"
+      - "Inclui os planetas do dev (repos com parametros de orbita e contagem de luas) — o painel abre sem segundo request"
+      - "Devs em opt_outs sao omitidos do shard (GU-404)"
+      - "Compressao brotli e Cache-Control immutable, mesmo padrao dos tiles (GU-603)"
+      - "Shard de 7.300 devs fica abaixo de 400 KB comprimido"
+      - "Teste: devId conhecido cai no shard esperado e o conteudo bate com o Postgres de build"
     verify:
-      - pnpm --filter @gu/api test
+      - pnpm --filter @gu/pipeline test src/publish/dev-shards.test.ts
     filesHint:
-      - apps/api/src/server.ts
-      - apps/api/src/plugins/
-    status: TODO
-
-  - id: GU-702
-    agent: release-devops
-    title: Rotas de detalhe de dev e de planetas
-    dependsOn: [GU-701, GU-301]
-    acceptance:
-      - "GET /api/devs/:devId retorna perfil, metricas, orgs e languages_percentages"
-      - "GET /api/devs/:devId/planets retorna repos com parametros de orbita e contagem de luas (issues/PRs abertos)"
-      - "GET /api/devs/:devId/history retorna dev_metrics_monthly dos 12 meses (alimenta as lentes Ascensao e Supernova)"
-      - "Respostas validadas por schema de @gu/schema antes de sair"
-      - "Cache Redis com TTL de 5 min, chave por devId"
-      - "404 tipado para dev inexistente ou em opt-out"
-      - "p95 abaixo de 100ms com cache quente"
-    verify:
-      - pnpm --filter @gu/api test src/routes/devs.test.ts
-    filesHint:
-      - apps/api/src/routes/devs.ts
-    status: TODO
-
-  - id: GU-703
-    agent: release-devops
-    title: Busca de desenvolvedor por login e nome
-    dependsOn: [GU-702]
-    acceptance:
-      - "GET /api/search?q= retorna ate 20 devs com dev_id, login, name, avatar_url, position e galaxy_id"
-      - "Busca por prefixo de login usa indice (pg_trgm ou text_pattern_ops) — sem sequential scan em 30M linhas"
-      - "Ordenacao por relevancia: match exato de login primeiro, depois prefixo, depois nome"
-      - "position vem na resposta para o fly-to acontecer sem segundo request"
-      - "p95 abaixo de 150ms sobre a base completa"
-      - "Rate limit por IP"
-      - "Teste com base de 1M devs medindo latencia real (o SDD previa Fuse.js no cliente; com 30M devs isso e impossivel — a busca e server-side)"
-    verify:
-      - pnpm --filter @gu/api test src/routes/search.test.ts
-    filesHint:
-      - apps/api/src/routes/search.ts
+      - packages/pipeline/src/publish/dev-shards.ts
     status: TODO
     riskNotes:
-      - "SDD Secao 9 previa Fuse.js no cliente sobre o snapshot. Com tiles, o cliente nunca tem a lista completa — busca obrigatoriamente server-side."
+      - "Particionar por devId mod 4096 distribui uniformemente; particionar por faixa criaria shards gigantes nos ids antigos"
+
+  - id: GU-702
+    agent: data-engineer
+    title: Indice de busca estatico particionado por prefixo de login
+    dependsOn: [GU-303, GU-603]
+    acceptance:
+      - "Gera /search/{version}/{aa}.bin — particionado pelos DOIS primeiros caracteres do login, ~1.300 shards alfanumericos esparsos"
+      - "Cada entrada: login, dev_id (u32), position (3x f32), galaxy_id (u16) — a position viaja no indice para o fly-to acontecer sem segundo request"
+      - "Shard tipico (~23.000 logins) fica abaixo de 300 KB comprimido"
+      - "Gera /search/{version}/manifest.json listando os shards existentes e suas contagens — o cliente nao pede shard inexistente"
+      - "Logins com menos de 2 caracteres entram num shard especial '_'"
+      - "Busca e case-insensitive: chave normalizada em minusculas, valor original preservado para exibicao"
+      - "Teste: login conhecido esta no shard esperado e decodifica com a posicao correta"
+    verify:
+      - pnpm --filter @gu/pipeline test src/publish/search-index.test.ts
+    filesHint:
+      - packages/pipeline/src/publish/search-index.ts
+      - packages/schema/src/search-codec.ts
+    status: TODO
+    riskNotes:
+      - "ADR-hospedagem: D1 free tem teto de 500 MB/banco e o indice da ~1,5 GB; Workers free tem teto de 100k req/dia, que apertaria justamente num pico viral. Indice estatico nao tem nenhum dos dois tetos."
+
+  - id: GU-703
+    agent: frontend-engineer
+    title: Cliente de busca com carga de shard sob demanda e fuzzy local
+    dependsOn: [GU-702]
+    acceptance:
+      - "Ao digitar o 2o caractere, busca o shard correspondente e mantem em cache na sessao"
+      - "Filtragem e ordenacao acontecem em memoria sobre o shard: match exato de login primeiro, depois prefixo, depois fuzzy"
+      - "Fuzzy local (Fuse.js ou equivalente) sobre ~23.000 entradas responde em menos de 50ms"
+      - "Zero requisicao por tecla depois que o shard esta carregado"
+      - "Estado explicito para 'digite ao menos 2 caracteres' — e restricao real da arquitetura, precisa estar na UI"
+      - "Shard inexistente no manifest nao gera request nem erro visivel"
+      - "Teste com shard sintetico medindo latencia de filtragem"
+    verify:
+      - pnpm --filter web test src/lib/search.test.ts
+    filesHint:
+      - apps/web/lib/search.ts
+    status: TODO
+    riskNotes:
+      - "SDD Secao 9 previa Fuse.js sobre o snapshot inteiro. A ideia sobrevive — mas aplicada a um shard de 23k entradas, nao a 30M."
 
   # ================================================================
   # L8 — Motor 3D  [Squad Universo] — desenvolve sobre tiles sinteticos
@@ -1161,7 +1169,7 @@ tasks:
     title: Vista de sistema estelar com planetas e luas
     dependsOn: [GU-903, GU-807]
     acceptance:
-      - "Abaixo de 500 UA, busca GET /api/devs/:id/planets e materializa os planetas"
+      - "Abaixo de 500 UA, busca o shard estatico /devs/{version}/{devId mod 4096}.json (GU-701) e materializa os planetas"
       - "Orbitas elipticas com a excentricidade determinista vinda da API (SDD Secao 14)"
       - "Velocidade orbital inversamente proporcional ao raio (Kepler simplificado, SDD Secao 14)"
       - "Atmosfera por Fresnel shader; textura procedural derivada de linguagem e stars (SDD Secao 14)"
@@ -1204,7 +1212,7 @@ tasks:
     dependsOn: [GU-1001, GU-703]
     acceptance:
       - "Campo de busca sempre visivel (mitigacao do SDD Secao 16)"
-      - "Debounce de 250ms, consulta GET /api/search"
+      - "Debounce de 250ms sobre o cliente de busca de GU-703 (shard estatico + fuzzy local), sem chamada de rede por tecla"
       - "Resultados com avatar, login, nome e galaxia"
       - "Selecionar dispara fly-to usando a position que veio na resposta"
       - "Navegacao por teclado (setas, enter, esc) e foco acessivel"
@@ -1256,10 +1264,10 @@ tasks:
   - id: GU-1005
     agent: frontend-engineer
     title: Painel de detalhe do desenvolvedor
-    dependsOn: [GU-1001, GU-702]
+    dependsOn: [GU-1001, GU-701]
     acceptance:
       - "Selecionar estrela abre painel lateral com perfil, classificacao (cor e brilho com significado escrito), metricas e orgs"
-      - "Timeline de 12 meses vinda de /api/devs/:id/history"
+      - "Timeline de 12 meses vinda do proprio shard de detalhe (GU-701) — sem request adicional"
       - "Lista de repos com stars, forks e linguagem"
       - "Link para o perfil real no GitHub"
       - "Estados de carregando e erro; fechar libera a selecao"
@@ -1308,53 +1316,73 @@ tasks:
     status: TODO
 
   # ================================================================
-  # L11 — Real-time  [Squad Infra + Universo]
+  # L11 — Eventos recentes  [Squad Universo]
+  # ATENCAO: o real-time por webhook do SDD Secao 15 exige um servidor
+  # para receber POSTs do GitHub e manter WebSockets abertos. O
+  # ADR-20260728-hospedagem eliminou o servidor. GU-1101 e GU-1102
+  # ficam DEFERRED; GU-1105 entrega o efeito visivel sem servidor.
   # ================================================================
 
   - id: GU-1101
     agent: release-devops
-    title: Receptor de webhooks do GitHub com verificacao de assinatura
-    dependsOn: [GU-701]
+    title: "[DEFERRED] Receptor de webhooks do GitHub"
+    dependsOn: []
     acceptance:
-      - "POST /api/webhooks/github valida a assinatura HMAC SHA-256 do header x-hub-signature-256 antes de qualquer parse"
-      - "Assinatura invalida retorna 401 e nao enfileira nada"
-      - "Responde 202 em menos de 100ms, sempre — o processamento e assincrono na fila"
-      - "Enfileira em Redis apenas os eventos relevantes (push, create, watch, fork)"
-      - "Deduplicacao por x-github-delivery"
-      - "Teste com payloads reais assinados e com assinatura adulterada"
+      - "BLOQUEADA POR ARQUITETURA: receber webhook exige endpoint HTTP sempre disponivel; a arquitetura estatica nao tem um"
+      - "Se for retomada, o caminho e Cloudflare Worker validando HMAC SHA-256 do header x-hub-signature-256"
+      - "Custo de retomar: Workers free tem teto de 100k req/dia; WebSocket exige Durable Objects, que e plano pago"
+      - "Requer decisao previa da SDD Secao 18.8 (monetizacao) — nao executar sem isso"
     verify:
-      - pnpm --filter @gu/api test src/routes/webhooks.test.ts
-    filesHint:
-      - apps/api/src/routes/webhooks.ts
-    status: TODO
+      - "n/a — task deferida, nao executar"
+    filesHint: []
+    status: DEFERRED
+    riskNotes:
+      - "Nao promover a TODO sem reabrir o ADR-hospedagem: aceitar esta task e aceitar custo recorrente"
 
   - id: GU-1102
     agent: release-devops
-    title: Broadcaster WebSocket com filtro espacial
+    title: "[DEFERRED] Broadcaster WebSocket com filtro espacial"
     dependsOn: [GU-1101]
     acceptance:
-      - "WebSocket em /ws entrega eventos aos clientes conectados"
-      - "Cliente informa a bbox do viewport; so recebe eventos de estrelas dentro dela — indispensavel a 30M estrelas"
-      - "Throttle por cliente (max 50 eventos/s) para nao afogar a thread de render"
-      - "Reconexao automatica com backoff no cliente"
-      - "Teste de carga: 1000 conexoes simultaneas sem degradar a latencia de entrega"
+      - "BLOQUEADA POR ARQUITETURA: manter conexao WebSocket aberta exige processo de longa duracao"
+      - "Se for retomada: Durable Objects, com filtro por bbox do viewport (indispensavel a 30M estrelas)"
     verify:
-      - pnpm --filter @gu/api test src/ws/
+      - "n/a — task deferida, nao executar"
+    filesHint: []
+    status: DEFERRED
+
+  - id: GU-1105
+    agent: data-engineer
+    title: Feed de eventos recentes publicado como arquivo estatico
+    dependsOn: [GU-104, GU-603]
+    acceptance:
+      - "Ao fim de cada ingestao incremental, publica /events/{version}/recent.json com os eventos das ultimas 24h dos devs mais ativos"
+      - "Teto de 5.000 eventos por arquivo, ordenados por recencia, com dev_id e position ja resolvidos"
+      - "Cache-Control curto (5 min) — este e o unico arquivo mutavel do universo, ao contrario dos tiles"
+      - "Cliente busca o arquivo no boot e a cada 5 min; sem WebSocket, sem servidor"
+      - "Documenta explicitamente que isto NAO e real-time: a latencia e a da ultima execucao do pipeline (GH Archive publica com ~1h de atraso)"
+      - "Teste: feed sintetico produz eventos ordenados e dentro do teto"
+    verify:
+      - pnpm --filter @gu/pipeline test src/publish/events-feed.test.ts
     filesHint:
-      - apps/api/src/ws/broadcaster.ts
+      - packages/pipeline/src/publish/events-feed.ts
     status: TODO
+    riskNotes:
+      - "Chamar isso de 'tempo real' na UI seria mentira: e um feed periodico. GU-1006 ja exige mostrar a idade do snapshot."
 
   - id: GU-1103
     agent: graphics-engineer
-    title: Efeitos de evento em tempo real (cometas e flashes)
-    dependsOn: [GU-1102, GU-804]
+    title: Efeitos visuais de eventos recentes (cometas e flashes)
+    dependsOn: [GU-1105, GU-804]
     acceptance:
-      - "Novo commit: flash de brilho de 2s na estrela (SDD Secao 15)"
-      - "Novo repo: planeta nasce com animacao de scale-up (SDD Secao 15)"
+      - "Consome /events/{version}/recent.json (GU-1105), nao WebSocket"
+      - "Commit recente: flash de brilho de 2s na estrela (SDD Secao 15)"
+      - "Repo novo: planeta nasce com animacao de scale-up (SDD Secao 15)"
       - "Star recebida: planeta cresce +0.05 com brilho sutil (SDD Secao 15)"
       - "Cometa como particula transitoria entre objetos (SDD Secao 2)"
-      - "Efeitos sao deltas em memoria sobre o snapshot, sem alterar os tiles (SDD Secao 15)"
-      - "Fila de efeitos com teto: em rajada, descarta os mais antigos em vez de acumular"
+      - "Efeitos sao deltas em memoria sobre o universo carregado, sem alterar os tiles (SDD Secao 15)"
+      - "Eventos sao distribuidos ao longo do intervalo em vez de dispararem todos juntos no fetch — senao vira uma rajada a cada 5 min"
+      - "Fila com teto: em rajada, descarta os mais antigos em vez de acumular"
       - "Efeitos ativos nao derrubam o fps abaixo do orcamento de GU-808"
     verify:
       - pnpm --filter @gu/universe test src/render/events.test.ts
@@ -1385,77 +1413,81 @@ tasks:
 
   - id: GU-1201
     agent: release-devops
-    title: Provisionamento de ClickHouse, Postgres e Redis em producao
-    dependsOn: [GU-108]
+    title: Ambiente de build local reprodutivel (Docker no D:)
+    dependsOn: [GU-007, GU-108]
     acceptance:
-      - "Decide e documenta o provedor, resolvendo SDD Secao 18.2 — o criterio e disco persistente com volume suficiente para ClickHouse, o que elimina a maior parte dos free tiers"
-      - "ClickHouse dimensionado pela projecao medida em GU-108, com folga de 50%"
-      - "Backup automatizado dos tres, com restore testado de verdade (nao apenas configurado)"
-      - "Acesso restrito por rede; nada exposto publicamente"
-      - "Custo mensal real registrado em docs/progress"
-      - "Runbook de operacao: restart, restore, expansao de disco"
+      - "Data root do Docker Desktop apontando para D:\\Docker — o C: tem 7,3 GB livres e enche na primeira hora de ingestao"
+      - "ClickHouse com max_server_memory_usage limitado a ~8 GB dos 15,9 GB da maquina, deixando folga para uso normal"
+      - "Volumes nomeados e persistentes: reiniciar o Docker nao perde a ingestao ja feita"
+      - "docs/RUNBOOK.md documenta: como retomar uma passada interrompida, quanto disco esperar, quanto tempo leva"
+      - "Documenta que o build depende de uma maquina pessoal (consequencia registrada no ADR-hospedagem) e que os dados sao rederivaveis do GH Archive"
+      - "NAO ha provisionamento de servidor: ClickHouse e Postgres existem apenas como ferramenta de build local"
     verify:
-      - pnpm --filter @gu/pipeline db:health --env production
+      - docker info --format "{{.DockerRootDir}}"
+      - pnpm --filter @gu/pipeline db:health --env local
     filesHint:
-      - infra/terraform/
+      - infra/docker/compose.yml
       - docs/RUNBOOK.md
     status: TODO
     riskNotes:
-      - "R-01: nao provisionar antes de GU-108 dar o numero e de o owner aprovar o custo"
+      - "R-01 neutralizado pelo ADR-hospedagem: sem servidor, nao ha custo recorrente para aprovar. GU-108 continua valendo como gate de TEMPO e DISCO."
 
   - id: GU-1202
     agent: release-devops
-    title: Deploy do frontend e da API
-    dependsOn: [GU-1201, GU-1001, GU-703]
+    title: Publicacao do site em Cloudflare Pages e dos artefatos em R2
+    dependsOn: [GU-1001, GU-703, GU-604]
     acceptance:
-      - "apps/web na Vercel com build root configurado para o monorepo"
-      - "apps/api em container com health check, autoscaling e rollback"
-      - "CDN dos tiles com cache-control imutavel; egress monitorado"
-      - "Variaveis de ambiente por ambiente, nenhum segredo no repo"
+      - "apps/web publicado em Cloudflare Pages com build root do monorepo"
+      - "Bucket R2 servindo /tiles, /devs, /search, /universe e /events sob dominio proprio"
+      - "Cache-Control immutable em tudo que e versionado; curto apenas em /events/recent.json (GU-1105)"
       - "Deploy de preview por PR"
-      - "Rollback testado nos dois"
+      - "Rollback testado: trocar o ponteiro de versao restaura o universo anterior"
+      - "Verificado que os tiles NAO passam pelo Pages — servir tile por la estouraria a cota; tile sai do R2, onde egress e gratuito"
+      - "Nenhum segredo no repo; credencial de R2 apenas como secret de CI"
     verify:
       - pnpm --filter web build
-      - docker build -f apps/api/Dockerfile .
     filesHint:
-      - vercel.json
-      - apps/api/Dockerfile
       - .github/workflows/deploy.yml
+      - infra/cloudflare/
     status: TODO
+    riskNotes:
+      - "Servir tiles pelo Pages em vez do R2 e o erro que transforma um projeto gratuito em conta cara. Criterio de aceite explicito por isso."
 
   - id: GU-1203
     agent: release-devops
-    title: Agendamento do pipeline (ingestao horaria e build diario)
+    title: Execucao do pipeline e publicacao de novas versoes
     dependsOn: [GU-1202, GU-605]
     acceptance:
-      - "Ingestao incremental de hora em hora (GH Archive publica horariamente)"
-      - "build-universe diario, fora do horario de pico"
-      - "Worker de linguagem rodando continuamente como servico"
-      - "Alerta se o snapshot passar de 25h sem atualizar (mitigacao do SDD Secao 16)"
-      - "Alerta se a ingestao horaria atrasar mais de 3 horas"
-      - "Execucoes concorrentes bloqueadas por lock; falha notifica com o erro real"
+      - "pnpm pipeline update executa ingestao incremental + build-universe + publish numa unica invocacao"
+      - "Retomavel: interrupcao a qualquer momento nao exige recomecar do zero (checkpoint de GU-103)"
+      - "Ao fim, imprime a idade do universo publicado e o que mudou em relacao a versao anterior"
+      - "Nao ha cron em servidor: a execucao e disparada manualmente pelo owner (consequencia registrada no ADR-hospedagem)"
+      - "A idade do snapshot fica visivel na UI (GU-1006) — como a atualizacao depende de acao humana, esconder isso seria enganoso"
+      - "Worker de linguagem (GU-204) roda junto do build local, nao como servico continuo"
     verify:
-      - cat .github/workflows/pipeline.yml
+      - pnpm pipeline update --dry-run
     filesHint:
-      - .github/workflows/pipeline.yml
+      - packages/pipeline/src/cli.ts
+      - docs/RUNBOOK.md
     status: TODO
+    riskNotes:
+      - "Sem cron, o universo envelhece silenciosamente se o owner nao rodar. O indicador de idade na UI e a unica defesa."
 
   - id: GU-1204
     agent: release-devops
-    title: Observabilidade de pipeline, API e custo
+    title: Observabilidade de build local e de consumo do free tier
     dependsOn: [GU-1203]
     acceptance:
-      - "Metricas de pipeline: duracao por etapa, linhas processadas, cobertura de linguagem, divergencia de reconciliacao"
-      - "Metricas de API: p50/p95/p99 por rota, taxa de erro, hit rate do cache"
-      - "Metricas de cliente: fps, tempo de boot, tiles carregados por sessao, falha de carga de tile"
-      - "Dashboard de custo: disco ClickHouse, disco Postgres, egress de CDN, com tendencia"
-      - "Alerta de custo quando a projecao mensal ultrapassar o teto acordado (risco R-01)"
-      - "Alertas com destino real configurado, nao so definidos"
+      - "Relatorio de build local: duracao por etapa, linhas processadas, cobertura de linguagem, divergencia de reconciliacao — gravado em docs/progress a cada execucao"
+      - "Metricas de cliente (analytics do proprio site): fps, tempo de boot, tiles carregados por sessao, falha de carga de tile"
+      - "Painel de consumo do R2 acompanhando os tetos reais do free tier: 10 GB de storage e 10M de Class B ops/mes"
+      - "Alerta quando o consumo passar de 70% de qualquer teto — antes de virar cobranca, nao depois"
+      - "Sem metricas de servidor: nao existe servidor (ADR-hospedagem). Observabilidade e de build e de cliente."
     verify:
-      - curl -s localhost:3001/metrics
+      - pnpm pipeline stats --report
     filesHint:
-      - apps/api/src/plugins/metrics.ts
-      - infra/grafana/
+      - packages/pipeline/src/cli.ts
+      - apps/web/lib/analytics.ts
     status: TODO
 
   - id: GU-1205
@@ -1468,10 +1500,11 @@ tasks:
       - "docs/PRIVACY.md publicado com canal de opt-out funcionando e testado ponta a ponta"
       - "Verifica que rate limits do GitHub sao respeitados e que nao ha multiplicacao de identidades para burlar limite"
       - "Revisa a linguagem de rotulos sobre contas inativas — o universo descreve pessoas reais"
-      - "Checklist de seguranca da API: sem SQLi, rate limit por IP, CORS restrito, sem PII em log"
+      - "Checklist de superficie estatica: bucket R2 sem listagem publica, CORS restrito ao dominio do site, nenhum dado alem do publico nos shards de detalhe"
+      - "Confirma que os shards de detalhe e o indice de busca respeitam a lista de opt-out (GU-404) — dado removido do Postgres mas presente num shard antigo continuaria publico"
       - "GATE: lancamento publico bloqueado ate esta revisao passar"
     verify:
-      - pnpm --filter @gu/api test src/security/
+      - pnpm --filter @gu/pipeline test src/publish/optout-compliance.test.ts
     filesHint:
       - docs/PRIVACY.md
       - docs/COMPLIANCE.md
