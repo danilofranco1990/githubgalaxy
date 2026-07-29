@@ -18,7 +18,10 @@ out/
 # Excluido do repo publico por dois motivos:
 #  - settings.local.json guarda regras de permissao com credenciais em texto claro
 #  - skills/ e agents/ aqui sao copias locais que referenciam outros projetos privados
-# Para versionar tooling de agente neste repo, adicionar arquivos especificos com git add -f
+#
+# Excecao: execute-task e verify-task sao rastreados (git add -f) por serem o fluxo de
+# trabalho deste projeto e nao conterem segredo. Arquivo ja rastreado ignora esta regra,
+# entao edicoes neles aparecem normalmente no git status.
 .claude/
 
 # Dados do pipeline (GH Archive baixado, tiles gerados)
