@@ -53,9 +53,12 @@ tasks:
       - pnpm-workspace.yaml
       - package.json
       - packages/config/tsconfig.base.json
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-001
+    completedAt: 2026-07-29T18:15:00-03:00
     riskNotes:
       - "O diretorio nao e um repo git hoje — GU-001 precisa inicializar antes de qualquer /execute-task, que exige working tree limpo"
+      - "SUPERADO na execucao: o repo ja era git com 4 commits quando GU-001 rodou. O criterio 'git init + primeiro commit' estava satisfeito antes da task."
 
   - id: GU-002
     agent: data-engineer
