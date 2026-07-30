@@ -174,8 +174,8 @@ prazo na task que popula esses campos.
 ```
 - [ ] FOLLOWUP prazo=GU-303 sev=MEDIO — decidir onde `NaN`/negativo em commitsTotal e barrado antes de chegar a colorClass: colorClass(NaN) retorna supergiant_red (toda comparacao `<` com NaN e falsa), entao um valor corrompido produz uma das estrelas mais visiveis do universo, nao um outlier discreto. Teste que fecha: assercao no agregador de que commitsTotal e inteiro >= 0 antes da classificacao
 - [ ] FOLLOWUP prazo=GU-008 sev=ALTO — o CI precisa rodar `pnpm -r typecheck` como passo separado de `pnpm -r test`: medido nesta task que renomear `Star.devId` passa `pnpm --filter @gu/schema test` com exit 0 e so morre no typecheck. Metade da protecao do contrato esta fora do task.verify
-- [ ] FOLLOWUP prazo=GU-004 sev=ALTO — teste de bytes literais do header do tile assertando 49 4E 55 47 em disco; round-trip sozinho SOBREVIVE a inversao de endianness (herdado de GU-002, segue em aberto)
-- [ ] FOLLOWUP prazo=GU-004 sev=ALTO — encodeTile deve consumir COLOR_CLASS/BRIGHTNESS_CLASS por indice do array compartilhado, nunca por enum proprio (herdado de GU-002, segue em aberto)
+- [x] FOLLOWUP prazo=GU-004 (FECHADO em GU-004; ver GU-004/verify.md §8) sev=ALTO — teste de bytes literais do header do tile assertando 49 4E 55 47 em disco; round-trip sozinho SOBREVIVE a inversao de endianness (herdado de GU-002, segue em aberto)
+- [x] FOLLOWUP prazo=GU-004 (FECHADO em GU-004; ver GU-004/verify.md §8) sev=ALTO — encodeTile deve consumir COLOR_CLASS/BRIGHTNESS_CLASS por indice do array compartilhado, nunca por enum proprio (herdado de GU-002, segue em aberto)
 - [ ] FOLLOWUP prazo=oportuno sev=MEDIO — task.verify de GU-003 usa `pnpm --filter ... test`, que o CLAUDE.md proibe e que aqui e demonstravelmente insuficiente (nao pega E nem G)
 ```
 

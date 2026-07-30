@@ -273,3 +273,49 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
   views, sem parse). A 30M estrelas: 1,01 GiB de corpo de tile. A errata custa 5,9% de tamanho.
 - **Preflight falhou na primeira tentativa** (GU-003 inteiro sem commit — terceira vez seguida
   que isso acontece). Parei, reportei, e o commit de GU-003 veio antes.
+
+**Verify:** `PASS-COM-LACUNA 7/7` · 2026-07-30 · `docs/progress/github-universe/GU-004/verify.md`
+- 7/7 criterios. **24 mutacoes independentes nao acharam um unico defeito de implementacao** —
+  offsets, endianness do corpo, ordem dos arrays, zero-copia e as 4 guardas de erro morrem todas
+  quando quebradas. Os numeros do executor (16 e 21) conferem exatamente.
+- ✅ **Metodo novo: a mutacao foi delegada a um agent `test-engineer` de contexto independente**,
+  com instrucao de desenhar as proprias mutacoes e tratar a evidencia do executor como alegacao a
+  refutar. Os 3 achados que mudam a leitura vieram dele, nao do executor. Nao substitui sessao
+  separada — o brief ainda foi escrito por quem executou —, mas e a primeira vez em 4 verifies
+  que a mutacao nao sai do mesmo contexto que escreveu o codigo.
+- 🔴 **Achado A3, o que mais importa: reordenar `COLOR_CLASS` deixa os 65 testes de
+  `tile-codec.test.ts` VERDES.** So `constants.test.ts` (deliverable de GU-003) pega. Os 11
+  testes que se anunciam como guarda desse contrato derivam o indice esperado da propria tupla
+  (`it.each(COLOR_CLASS.map(...))`) e acompanham a reordenacao em silencio. O comentario em
+  `tile-codec.test.ts:376-377` **descreve exatamente o perigo contra o qual o teste nao protege**.
+  Corrige uma atribuicao generosa do summary de GU-004, que creditou ao codec uma protecao que
+  mora em arquivo de outra task.
+- 🔴 **A1: `reserved` gravado sem o flag de endianness sobrevive a 140/140 + tsc verde.** Inocuo
+  hoje (o valor e 0, mesmo byte em qualquer ordem), mas `decodeTile` suporta `reserved != 0` de
+  proposito — no primeiro tile que usar o campo vira lixo silencioso, o R-05 exato. O summary
+  afirmava "nenhum acesso omite o flag" citando a mutacao da constante GLOBAL como prova; a prova
+  nao cobria a afirmacao.
+- 🔴 **A2: corte silencioso em `encodeTile` (`slice(0, 8192)`) sobrevive a 140/140.** Viola a
+  regra inviolavel #6 e nenhum teste percebe — o teste de N=8192 usa exatamente a `tile_capacity`,
+  entao o cap fica invisivel. Nao e defeito do codigo atual; e buraco de rede que o autor de
+  GU-601 pode atravessar sem alarme.
+- 🟡 **A4: a cegueira do `task.verify` foi MEDIDA, nao so apontada.** `DecodedTile.devId`
+  `Uint32Array->Uint16Array` passa o vitest com 140/140 e morre so no `tsc`. Metade do criterio 6
+  e contrato de tipo e vive fora do unico comando reexecutavel da task. Agravante: GU-003 ja
+  tinha registrado essa medicao nos `riskNotes`; GU-004 nao a carregou adiante.
+- **Falsibilidade: 62 de 65 (95%)** conseguem falhar sob o comando declarado — contra 0 de 20 do
+  `entities.test.ts` em GU-003. Melhora grande e real. Os 3 restantes: 2 inalcancaveis porque o
+  encode roda no corpo do `describe` (mutacao que lanca apaga o arquivo do relatorio em vez de
+  derruba-lo), 1 que nao referencia o codec (premissa de plataforma LE).
+- ✅ **Os 2 follow-ups ALTO herdados fecharam, e o de bytes literais fechou COM MARGEM.**
+  Neutralizando o bloco de literais, o flip de endianness em `depth` **sobrevive**; com ele,
+  morre por exatamente 1 teste. Para `depth`, `starCount` e `bbox` aquele teste e a UNICA guarda.
+  Marcados `- [x]` na origem (GU-002 e GU-003, verify.md e summary.md).
+- **ADR honrado campo a campo.** Layout bate com o ADR-tiles corrigido pela errata, nao com o
+  SDD §12 (obsoleto). O verificador acrescentou a razao que faltava para nao bumpar
+  `TILE_SCHEMA_VERSION`: os totais "32/34" nunca foram implementaveis, entao **nenhum tile jamais
+  existiu no layout antigo** — nao ha artefato a invalidar.
+- **Nenhuma claim falsa** na evidencia do executor. Padrao dos 4 verifies: GU-001 claim falsa de
+  exit code, GU-002 enfase inflada, GU-003 subestimacao de tamanho, GU-004 **atribuicao generosa**.
+- 🟡 `pnpm lint` nao existe em nenhum `package.json` do monorepo. Esperado nesta camada (e GU-008),
+  registrado para nao passar por regressao depois.

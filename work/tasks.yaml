@@ -134,6 +134,8 @@ tasks:
     riskNotes:
       - "R-05: writer e reader divergirem produz lixo silencioso. O teste de round-trip (GU-602) e o unico guarda-corpo."
       - "Aceite era contraditorio (32+34N vs. soma dos campos = 40+36N). Resolvido por ADR-20260729-errata-tamanho-do-tile antes da implementacao."
+      - "MEDIDO no verify: task.verify e so o vitest, que e cego a tipos. DecodedTile.devId Uint32Array->Uint16Array passa 140/140 e morre so em `tsc --noEmit`. Metade do criterio de zero-copia esta fora do contrato reexecutavel — herdado de GU-003 e nao carregado adiante na primeira vez."
+      - "MEDIDO no verify: reordenar COLOR_CLASS deixa os 65 testes de tile-codec.test.ts verdes; so constants.test.ts (GU-003) pega. Assercao de classe u8 contra a propria tupla e tautologica quanto a ORDEM."
 
   - id: GU-005
     agent: data-engineer

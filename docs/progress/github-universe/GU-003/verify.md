@@ -242,8 +242,8 @@ Herdados com `prazo=GU-003`: 3, **todos fechados** (marcados `- [x]` no verify d
 - [ ] FOLLOWUP prazo=oportuno sev=BAIXO — o bloco "pureza: determinismo" (classification.test.ts:128-133) e tautologico: `expect(colorClass(1234)).toBe(colorClass(1234))` sobrevive a uma implementacao errada-mas-deterministica (M4 provou). Ou reescrever para exercitar nao-determinismo de fato, ou remover o `it` e deixar a claim de pureza apenas no grep documentado — o que nao se deve fazer e manter um teste que nao pode falhar numa suite que se apresenta como protecao
 - [ ] FOLLOWUP prazo=oportuno sev=MEDIO — task.verify das tasks de packages/schema deveria declarar `pnpm -r typecheck` explicitamente, nao so o comando de teste; a lacuna e estrutural (arquivo de tipos puros nao tem runtime) e se repete em GU-004/GU-005
 - [ ] FOLLOWUP prazo=GU-303 sev=MEDIO — colorClass(NaN) retorna supergiant_red enquanto brightnessClass(NaN) retorna V; um commitsTotal corrompido produz uma das estrelas mais visiveis do universo. Nenhuma validacao foi adicionada (o spec nao pede). Teste que fecha: assercao no agregador de que commitsTotal e inteiro >= 0 antes da classificacao (herdado do summary de GU-003)
-- [ ] FOLLOWUP prazo=GU-004 sev=ALTO — teste de bytes literais do header assertando 49 4E 55 47 em disco (herdado de GU-002, em aberto)
-- [ ] FOLLOWUP prazo=GU-004 sev=ALTO — encodeTile deve consumir COLOR_CLASS/BRIGHTNESS_CLASS por indice do array compartilhado, nunca enum proprio (herdado de GU-002, em aberto)
+- [x] FOLLOWUP prazo=GU-004 sev=ALTO — FECHADO em GU-004 (load-bearing, nao redundante): teste de bytes literais do header assertando 49 4E 55 47 em disco (herdado de GU-002, em aberto)
+- [x] FOLLOWUP prazo=GU-004 sev=ALTO — FECHADO em GU-004 (por indexOf na tupla compartilhada): encodeTile deve consumir COLOR_CLASS/BRIGHTNESS_CLASS por indice do array compartilhado, nunca enum proprio (herdado de GU-002, em aberto)
 ```
 
 ---

@@ -166,8 +166,8 @@ desta task; não é refatoração oportunista.
 ## Follow-ups
 
 ```
-- [ ] FOLLOWUP prazo=GU-003 sev=ALTO — classification.ts deve IMPORTAR ColorClass/BrightnessClass de constants.ts, nunca redeclarar; redeclaracao cria segunda fonte de verdade dos nomes de classe (regra inviolavel #2)
-- [ ] FOLLOWUP prazo=GU-004 sev=ALTO — teste de bytes literais do header do tile assertando a ordem 49 4E 55 47 em disco; round-trip sozinho SOBREVIVE a inversao de endianness (armadilha registrada, risco R-05)
+- [x] FOLLOWUP prazo=GU-003 sev=ALTO — FECHADO em GU-003 (classification.ts:15); copia obsoleta marcada durante o verify de GU-004 — classification.ts deve IMPORTAR ColorClass/BrightnessClass de constants.ts, nunca redeclarar; redeclaracao cria segunda fonte de verdade dos nomes de classe (regra inviolavel #2)
+- [x] FOLLOWUP prazo=GU-004 (FECHADO em GU-004; ver GU-004/verify.md §8) sev=ALTO — teste de bytes literais do header do tile assertando a ordem 49 4E 55 47 em disco; round-trip sozinho SOBREVIVE a inversao de endianness (armadilha registrada, risco R-05)
 - [ ] FOLLOWUP prazo=oportuno sev=MEDIO — task.verify de GU-002 usa `pnpm --filter`, que o CLAUDE.md proibe; hoje nao divergiu de `pnpm -r` porque os consumidores sao placeholders, mas vai divergir quando consumirem o schema
 - [ ] FOLLOWUP prazo=oportuno sev=MEDIO — ADR-tiles linha 85 cita `GET /api/devs/{dev_id}`, superado pelo ADR-hospedagem (shard estatico no R2); registrar a superseção no docs/adrs/INDEX.md antes de L6/L10
 ```
