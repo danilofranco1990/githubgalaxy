@@ -1,0 +1,194 @@
+GU-004 — comandos executados e resultados
+Data: 2026-07-29
+Ambiente: Windows 11, Node v22.13.1, pnpm 10.32.1, TypeScript 5.9.3, Vitest 4.1.10
+Branch: feat/gu-001-scaffold-monorepo
+
+================================================================================
+0) PREFLIGHT — FALHOU NA PRIMEIRA TENTATIVA (mesmo padrao de GU-002 e GU-003)
+================================================================================
+
+$ git status --porcelain
+   M docs/progress/github-universe/GU-002/verify.md
+   M packages/schema/package.json
+   M packages/schema/src/index.ts
+   M pnpm-lock.yaml
+   M work/progress.md
+   M work/tasks.yaml
+  ?? docs/progress/github-universe/GU-003/
+  ?? packages/schema/src/classification.test.ts
+  ?? packages/schema/src/classification.ts
+  ?? packages/schema/src/constants.test.ts
+  ?? packages/schema/src/entities.test.ts
+  ?? packages/schema/vitest.config.ts
+
+ARVORE SUJA -> PARADA. GU-003 estava inteiro sem commit (ja DONE em tasks.yaml, ja
+com verify.md gravado). Reportado ao usuario, que escolheu commitar GU-003 primeiro.
+
+$ pnpm -r typecheck   # antes de commitar trabalho alheio, conferir que esta verde
+  5 de 6 projetos: config, schema, pipeline, universe, web -> Done (0 erros)
+
+$ pnpm -r test
+  Test Files  3 passed (3)
+       Tests  75 passed (75)
+
+$ git commit -m "feat(schema): funcoes puras de classificacao estelar (GU-003)"
+  743af35  (12 arquivos)
+
+$ git status --porcelain
+  (vazio)
+
+$ ls pnpm-workspace.yaml work/tasks.yaml
+  pnpm-workspace.yaml   work/tasks.yaml        -> marcador do monorepo OK
+
+$ python -c "<sanidade do backlog>"
+  backlog OK - 76 tasks
+  meta.slug = github-universe
+
+  GU-004 | TODO | dependsOn: [GU-002]
+  GU-002 | DONE     -> dependencia satisfeita, task liberada
+
+================================================================================
+1) BLOQUEIO — CRITERIOS DE ACEITE CONTRADITORIOS
+================================================================================
+
+Conferencia da aritmetica do layout declarado em task.acceptance e no
+ADR-20260728-tiles-binarios-octree (linhas 57 e 79):
+
+  Header declarado "32 bytes":
+    u32 magic 4 + u16 schemaVersion 2 + u16 depth 2 + u32 starCount 4
+    + f32 bboxMin[3] 12 + f32 bboxMax[3] 12 + u32 reserved 4          = 40
+
+  Corpo declarado "34 bytes/estrela":
+    position 12 + devId 4 + galaxyId 2 + colorClass 1 + brightnessClass 1
+    + radius 4 + metricMass 4 + metricRecent 4 + metricImpact 4       = 36
+
+  -> criterio 7 (byteLength === 32 + N*34) INSATISFAZIVEL contra criterios 2-3.
+
+$ grep -rn "34 bytes|32 bytes|byteLength" --include=*.md --include=*.yaml .
+  CLAUDE.md:60
+  README.md:27,46
+  .claude/agents/graphics-engineer.md:31
+  docs/adrs/ADR-20260728-tiles-binarios-octree.md:57,79
+  work/tasks.yaml:121,126  (GU-004)
+  work/tasks.yaml:789      (GU-602)
+  -> erro propagado para 6 arquivos, origem no ADR
+
+PARADA e escalada ao usuario (regra do /execute-task: aceite ambiguo -> PARAR).
+Decisao do owner: a lista de campos e a fonte de verdade -> 40 + 36N.
+
+$ (novo) docs/adrs/ADR-20260729-errata-tamanho-do-tile.md    ACCEPTED
+  + INDEX.md, CLAUDE.md, README.md (2x), graphics-engineer.md,
+    tasks.yaml (aceite de GU-004 e de GU-602)
+
+================================================================================
+2) IMPLEMENTACAO — agent data-engineer
+================================================================================
+
+  packages/schema/src/tile-codec.ts        (novo, 20.234 bytes)
+  packages/schema/src/tile-codec.test.ts   (novo, 28.710 bytes, 65 testes)
+  packages/schema/src/index.ts             (+1 linha: export * from './tile-codec.js')
+
+================================================================================
+3) VERIFY DECLARADO NA TASK
+================================================================================
+
+$ pnpm --filter @gu/schema test
+   RUN  v4.1.10
+   Test Files  4 passed (4)
+        Tests  140 passed (140)
+     Duration  536ms
+
+CLAUDE.md lista "--filter esconde quebra de contrato" como armadilha; task.verify de
+GU-004 declara so o --filter. Rodados os dois comandos -r por cima:
+
+$ pnpm -r typecheck          # vitest NAO checa tipos — passo separado obrigatorio
+  Scope: 5 of 6 workspace projects
+  packages/config    typecheck: Done
+  packages/schema    typecheck: Done
+  packages/pipeline  typecheck: Done
+  packages/universe  typecheck: Done
+  apps/web           typecheck: Done
+  -> 0 erros
+
+$ pnpm -r test
+  packages/schema test:  Test Files  4 passed (4)
+  packages/schema test:       Tests  140 passed (140)
+
+Nota: -r e --filter continuam equivalentes para mudanca de conteudo, porque os
+consumidores de @gu/schema ainda sao placeholders. Follow-up ja aberto em GU-002
+com prazo=GU-008. Registrado, nao mascarado.
+
+================================================================================
+4) VERIFICACAO INDEPENDENTE — fora da suite do agent
+================================================================================
+
+Script proprio (scratchpad, nao versionado) importando o pacote direto, para nao
+depender das assercoes escritas pelo mesmo agent que escreveu o codec:
+
+$ npx tsx <scratchpad>/gu004check.mts
+
+  N=0     byteLength=40       esperado=40      OK
+  N=1     byteLength=76       esperado=76      OK
+  N=7     byteLength=292      esperado=292     OK
+  N=8192  byteLength=294952   esperado=294952  OK
+
+  magic em disco  : 49 4E 55 47    ("INUG" — LE de 0x47554E49, conforme constants.ts:98)
+  schemaVersion   : 02 00
+  depth           : 03 00
+  starCount       : 04 00 00 00
+  header[36..40]  : 00 00 00 00   (reserved)
+
+  --- zero-copy (N=4) ---
+  position         .buffer===origem:true  byteOffset=40   esperado=40   OK
+  devId            .buffer===origem:true  byteOffset=88   esperado=88   OK
+  galaxyId         .buffer===origem:true  byteOffset=104  esperado=104  OK
+  colorClass       .buffer===origem:true  byteOffset=112  esperado=112  OK
+  brightnessClass  .buffer===origem:true  byteOffset=116  esperado=116  OK
+  radius           .buffer===origem:true  byteOffset=120  esperado=120  OK
+  metricMass       .buffer===origem:true  byteOffset=136  esperado=136  OK
+
+  --- round-trip ---
+  devId          : [ 1000, 1001, 1002, 1003 ]
+  metricMass[0]  : 4294967295  (u32 max, sem overflow)
+  colorClass     : [0,1,2,3] -> dwarf_blue, dwarf_white, giant_yellow, giant_orange
+  header         : {"schemaVersion":2,"depth":3,"starCount":4,
+                    "bboxMin":[-1,-2,-3],"bboxMax":[4,5,6],"reserved":0}
+
+  --- rejeicao ---
+  magic invalido     lancou TileDecodeError / BAD_MAGIC
+  magic big-endian   lancou TileDecodeError / BAD_MAGIC
+  schemaVersion 99   lancou TileDecodeError / SCHEMA_VERSION_MISMATCH
+  buffer truncado    lancou TileDecodeError / BUFFER_LENGTH_MISMATCH
+
+================================================================================
+5) MUTACAO — os testes conseguem falhar?
+================================================================================
+
+Armadilha registrada: "round-trip de codec e simetricamente cego". Medido:
+
+$ sed LITTLE_ENDIAN true -> false ; pnpm --filter @gu/schema test --no-cache
+  Test Files  1 failed | 3 passed (4)
+       Tests  16 failed | 124 passed (140)          -> MUTACAO MORTA
+
+$ sed offset galaxyId 16*n -> 17*n ; pnpm --filter @gu/schema test --no-cache
+  Test Files  1 failed | 3 passed (4)
+       Tests  21 failed | 119 passed (140)          -> MUTACAO MORTA
+
+  (o agent tambem mediu: COLOR_CLASS.indexOf -> mapa privado com a MESMA ordem
+   SOBREVIVE, como esperado; mapa privado + COLOR_CLASS reordenada -> 3 testes
+   morrem. E essa ultima que fecha o follow-up ALTO herdado de GU-002.)
+
+$ cp <backup> packages/schema/src/tile-codec.ts       # revertido
+$ grep -n "const LITTLE_ENDIAN|galaxyId: TILE_HEADER_BYTES"
+  75:const LITTLE_ENDIAN = true;
+  128:    galaxyId: TILE_HEADER_BYTES + 16 * n,     -> original restaurado
+
+$ pnpm --filter @gu/schema test --no-cache
+  Test Files  4 passed (4)
+       Tests  140 passed (140)                       -> suite limpa de novo
+
+ARMADILHA ENCONTRADA NO CAMINHO: a primeira tentativa de mutacao nao aplicou nada.
+O shell do Bash mantem cwd entre chamadas e ainda estava em packages/schema de um
+comando anterior, entao o caminho relativo nao existia — e a suite reportou
+"140 passed", que parecia mutacao sobrevivente. Refeito com caminho absoluto.
+Registrado porque um falso "sobreviveu" e pior que um falso "morreu".

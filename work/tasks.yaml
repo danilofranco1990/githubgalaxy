@@ -118,19 +118,22 @@ tasks:
     dependsOn: [GU-002]
     acceptance:
       - "src/tile-codec.ts implementa o layout exato de ADR-20260728-tiles-binarios-octree"
-      - "Header de 32 bytes: u32 magic, u16 schemaVersion, u16 depth, u32 starCount, f32 bboxMin[3], f32 bboxMax[3], u32 reserved"
+      - "Header de 40 bytes: u32 magic, u16 schemaVersion, u16 depth, u32 starCount, f32 bboxMin[3], f32 bboxMax[3], u32 reserved (ADR-20260729-errata-tamanho-do-tile)"
       - "Corpo em Structure of Arrays: position f32[N*3], devId u32[N], galaxyId u16[N], colorClass u8[N], brightnessClass u8[N], radius f32[N], metricMass u32[N], metricRecent u32[N], metricImpact u32[N]"
       - "Little-endian explicito em todo DataView (nunca depender do endianness da plataforma)"
       - "decodeTile lanca erro nomeado se magic != TILE_MAGIC ou schemaVersion != TILE_SCHEMA_VERSION"
       - "decodeTile retorna TypedArrays que sao views sobre o ArrayBuffer original, sem copia"
-      - "Custo medido de 34 bytes por estrela confirmado por teste: buffer.byteLength === 32 + N * 34"
+      - "Custo medido de 36 bytes por estrela confirmado por teste: buffer.byteLength === 40 + N * 36 (ADR-20260729-errata-tamanho-do-tile)"
     verify:
       - pnpm --filter @gu/schema test
     filesHint:
       - packages/schema/src/tile-codec.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-004
+    completedAt: 2026-07-29T22:40:00-03:00
     riskNotes:
       - "R-05: writer e reader divergirem produz lixo silencioso. O teste de round-trip (GU-602) e o unico guarda-corpo."
+      - "Aceite era contraditorio (32+34N vs. soma dos campos = 40+36N). Resolvido por ADR-20260729-errata-tamanho-do-tile antes da implementacao."
 
   - id: GU-005
     agent: data-engineer
@@ -786,7 +789,7 @@ tasks:
     acceptance:
       - "Property-based test: para tiles gerados aleatoriamente, decodeTile(encodeTile(t)) === t campo a campo"
       - "Fuzzing cobre: tile vazio (N=0), tile na capacidade maxima, valores extremos (u32 max, floats negativos, NaN rejeitado)"
-      - "Teste de tamanho exato: byteLength === 32 + N * 34"
+      - "Teste de tamanho exato: byteLength === 40 + N * 36 (ADR-20260729-errata-tamanho-do-tile)"
       - "Teste de endianness: buffer gerado tem os bytes esperados em posicoes conhecidas (assercao sobre bytes literais, nao sobre round-trip)"
       - "Teste de rejeicao: magic invalido, schema_version incompativel e buffer truncado lancam erro nomeado"
       - "Roda em CI a cada commit que toque packages/schema"

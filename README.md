@@ -24,7 +24,7 @@ Ao redor de cada estrela orbitam planetas (repositorios, dimensionados por stars
 | Desenvolvedores | ~30M ativos |
 | Eventos processados | ~9B (GH Archive, desde 2011-02-12) |
 | Repositorios | ~50M |
-| Custo por estrela no tile binario | 34 bytes |
+| Custo por estrela no tile binario | 36 bytes (+ header de 40 bytes por tile) |
 
 Nao existe fase de MVP reduzido — a escala alvo e o GitHub inteiro desde a primeira linha de codigo. O que varia entre desenvolvimento e producao e apenas a janela temporal de ingestao: 24h em dev, 30 dias em staging, historico completo em producao. Mesmo codigo, mesmo schema, mesmas queries.
 
@@ -43,7 +43,7 @@ GH Archive (.json.gz horario)
   Spatializer forcas + angulo dourado + Barnes-Hut O(n log n)
         |
         v
-  Octree      tiles binarios de 34 bytes/estrela
+  Octree      tiles binarios de 36 bytes/estrela
         |
         v
   S3 / CDN -> browser: streaming por viewport, GPU instancing

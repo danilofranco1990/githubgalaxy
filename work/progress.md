@@ -18,7 +18,7 @@ Formato:
 
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
-| L0 — Fundacao | GU-001 a GU-008 | 3/8 | Todos |
+| L0 — Fundacao | GU-001 a GU-008 | 4/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-108 | 0/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 0/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
@@ -226,3 +226,50 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
 - 3 follow-ups herdados fechados e a fechadura conferida de forma independente. Nenhum ALTO
   vencido em aberto. 6 novos/herdados registrados, 3 `sev=ALTO` (1 `prazo=GU-008`, 2 `GU-004`).
 - ⚠️ Quarta verificacao no mesmo contexto do executor. Sessao separada segue devida.
+
+## GU-004 — packages/schema: codec binario de tile (encodeTile / decodeTile)
+**Data:** 2026-07-29 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-004/
+
+- `tile-codec.ts` com `encodeTile`/`decodeTile` em arquivo unico (regra inviolavel #4), mais 65
+  testes. Suite do pacote vai a **140 testes em 4 arquivos**, todos verdes. 7/7 criterios.
+- 🔴 **A task parou antes de comecar: os criterios de aceite eram insatisfaziveis entre si.** A
+  soma dos campos que os proprios criterios enumeram nao fecha com os totais declarados — header
+  soma **40** e nao 32; corpo soma **36** por estrela e nao 34. O criterio "byteLength === 32 +
+  N*34" nao podia coexistir com os criterios que listam os campos. Erro originado no
+  `ADR-20260728-tiles-binarios-octree` (linhas 57 e 79) e propagado para 6 arquivos.
+- **Escalado ao owner em vez de resolvido no chute.** `packages/schema` e contrato de tres
+  pacotes: escolher errado custaria bump de `TILE_SCHEMA_VERSION` e rebuild de todos os tiles.
+  Decisao: **a lista de campos e a fonte de verdade**, formalizada em
+  `ADR-20260729-errata-tamanho-do-tile` (ACCEPTED) antes de qualquer linha de codigo.
+- **O argumento decisivo foi alinhamento, nao preferencia.** Com header de 40 bytes, os 9 arrays
+  do corpo caem em offsets naturalmente alinhados **para todo N, sem padding** — que e exatamente
+  o requisito do criterio de views sem copia. Um layout desenhado para 34 nao teria isso de
+  graca. Fechar 34 exigiria degradar `radius` de f32 para u16 (perda visual em 30M estrelas) e
+  ainda assim nao fecharia o header.
+- **Mutacao: o codec tem dente.** `LITTLE_ENDIAN true→false` mata **16 testes**; offset de
+  `galaxyId` `16n→17n` mata **21**. A armadilha registrada do projeto ("round-trip e
+  simetricamente cego") esta coberta pelo teste de bytes literais `49 4E 55 47`, nao pelo
+  round-trip.
+- ✅ **Os 2 follow-ups ALTO herdados de GU-002 com `prazo=GU-004` fecharam.** Bytes literais do
+  header, e `COLOR_CLASS.indexOf` sobre a tupla compartilhada em vez de enum proprio. A fechadura
+  do segundo foi provada por mutacao: mapa privado com a MESMA ordem sobrevive (e equivalente),
+  mapa privado + tupla reordenada mata 3 testes.
+- **Verificacao independente da suite do agent:** script proprio importando o pacote, conferindo
+  bytes em disco, `byteOffset` das 9 views contra a tabela do ADR, `.buffer` por identidade e os
+  4 codigos de erro. Nao aceitei "140 passed" como evidencia de nada.
+- 🟡 **Armadilha de metodo encontrada:** a primeira rodada de mutacao nao aplicou nada — o shell
+  do Bash mantem `cwd` entre chamadas e o caminho relativo apontava para fora do repo. A suite
+  reportou "140 passed", que se parece com mutacao sobrevivente. Refeito com caminho absoluto.
+  **Um falso "sobreviveu" e pior que um falso "morreu"** e vale registrar para os proximos.
+- 🟡 **Truncamento silencioso de faixa, medido e documentado, nao corrigido:** `galaxyId` 65536
+  vira 0 e `devId` acima de u32 faz wrap — um id fora de faixa vira OUTRO dev, sem erro. O aceite
+  nao pede validacao e decidir onde barrar e escolha de pipeline. FOLLOWUP `prazo=GU-601`.
+- 🟡 **`NaN` nao e rejeitado no encode.** GU-602 pede isso no aceite dele; GU-004 nao. Position
+  NaN some da tela sem erro. FOLLOWUP `prazo=GU-602`.
+- **Nao medido:** as views do decode leem em endianness da PLATAFORMA (`TypedArray` nao aceita
+  flag); so o header, que passa por `DataView`, e imune. Ha teste assertando que a plataforma de
+  teste e LE, mas nenhum CI big-endian existe. WebGL2 e o alvo unico. FOLLOWUP `prazo=GU-006`.
+- **Medicao:** encode 12,43 M estrelas/s (427 MiB/s); decode 2,0 µs/tile de 8.192 (so cria as 9
+  views, sem parse). A 30M estrelas: 1,01 GiB de corpo de tile. A errata custa 5,9% de tamanho.
+- **Preflight falhou na primeira tentativa** (GU-003 inteiro sem commit — terceira vez seguida
+  que isso acontece). Parei, reportei, e o commit de GU-003 veio antes.
