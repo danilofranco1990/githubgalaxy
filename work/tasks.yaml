@@ -103,9 +103,14 @@ tasks:
     filesHint:
       - packages/schema/src/classification.ts
       - packages/schema/src/classification.test.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-003
+    completedAt: 2026-07-29T20:15:00-03:00
     riskNotes:
       - "Erro de fronteira aqui reclassifica milhoes de estrelas de uma vez — por isso os testes de fronteira sao obrigatorios, nao opcionais"
+      - "task.verify usa `pnpm --filter @gu/schema test` (so vitest). MEDIDO: renomear Star.devId passa esse comando com exit 0 e so morre em `pnpm -r typecheck`. Vitest e cego a tipos; metade da protecao do contrato esta fora do task.verify."
+      - "colorClass(NaN) retorna supergiant_red (toda comparacao `<` com NaN e falsa), enquanto brightnessClass(NaN) retorna V. Nenhuma validacao foi adicionada — o spec nao pede. Ver FOLLOWUP prazo=GU-303."
+
 
   - id: GU-004
     agent: data-engineer

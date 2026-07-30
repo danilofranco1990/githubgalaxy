@@ -18,7 +18,7 @@ Formato:
 
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
-| L0 — Fundacao | GU-001 a GU-008 | 2/8 | Todos |
+| L0 — Fundacao | GU-001 a GU-008 | 3/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-108 | 0/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 0/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **2/74** (+2 DEFERRED) | |
+| **Total** | | **3/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -157,3 +157,72 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
   verify de GU-001 apontou. Continua o mesmo contexto do executor; sessao separada segue devida.
 - 8 follow-ups, 3 `sev=ALTO` com `prazo=GU-003` (teste versionado dos valores + ordem das
   tuplas; importar os tipos; consumo real dos campos). ALTO em aberto la ⇒ FAIL de GU-003.
+
+## GU-003 — packages/schema: funcoes puras de classificacao estelar (TDD)
+**Data:** 2026-07-29 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-003/
+
+- `classification.ts` (`colorClass`, `brightnessClass`, `starRadius`) com os limiares exatos do
+  SDD §3/§4, mais **a primeira suite do projeto**: Vitest + 75 testes em 3 arquivos. 7/7.
+- **TDD de verdade:** os testes falharam primeiro (`Cannot find module './classification.js'`,
+  1 arquivo falhando de 3) e a saida RED esta na evidencia. Sem isso, "os testes passam" nao
+  distingue teste que protege de teste que nao consegue falhar.
+- **Os testes de fronteira tem dente — 4/4 mutacoes mortas.** Duas do executor (500→501,
+  10→11) e **duas escolhidas por este contexto de proposito mais sutis**: off-by-one no
+  OPERADOR (`< 2000` → `<= 2000`, `>= 200` → `> 200`), que e o erro que um teste frouxo passa.
+  Todas mataram o teste de fronteira correspondente.
+- **As 6 mutacoes que sobreviveram no verify de GU-002 morrem todas agora.** Reordenar
+  COLOR_CLASS, trocar hex, remover a chave `unknown`, zerar TILE_MAGIC (morrem no teste);
+  renomear `BlackHole` e `Star.devId` (morrem no typecheck). A mutacao C — remover a galaxia
+  `unknown`, apontada como a mais grave — agora falha por dois caminhos independentes.
+- 🔴 **Achado que muda a leitura:** `Star.devId` renomeado passa `pnpm --filter @gu/schema
+  test` **com exit 0** e so morre em `pnpm -r typecheck` (`TS2353`/`TS2339`). O `task.verify`
+  desta task e so o vitest, que e cego a tipos — **metade da protecao do contrato de tres
+  pacotes esta fora do contrato reexecutavel da task.**
+- **Decisao:** Vitest por pacote, nao na raiz — segue o padrao que GU-001 estabeleceu
+  (`typescript` tambem e devDependency por pacote), evita phantom dependency e nao obriga os 4
+  pacotes sem teste a carregar vitest.
+- **Decisao:** os limiares aparecem nos testes como valores esperados. Isso nao viola a regra
+  inviolavel #2 — o teste existe para fixar os numeros contra a fonte; o que a regra proibe e
+  reimplementar a DECISAO em SQL ou shader. `classification.ts` segue o unico arquivo de
+  producao com esses numeros.
+- **Verificado por mutacao, nao por leitura de config:** `entities.test.ts` so protege se
+  estiver no `include` do tsconfig. `tsc --listFiles` lista os 3 `.test.ts`, e renomear um
+  campo produz `TS2339` apontando para o proprio arquivo de teste.
+- 🟡 **Fora do dominio do spec, medido e nao inventado:** `colorClass(NaN)` retorna
+  `supergiant_red` (toda comparacao `<` com NaN e falsa, entao NaN escapa por todos os ramos),
+  enquanto `brightnessClass(NaN)` retorna `V`. Um `commitsTotal` corrompido nao vira ana azul
+  discreta — vira uma das estrelas mais visiveis do universo. Nenhuma validacao adicionada: o
+  spec nao pede e inventar seria pior. Vai para FOLLOWUP prazo=GU-303.
+- ✅ **3 follow-ups herdados fechados** e marcados `- [x]` no verify.md de GU-002.
+- **Nao medido:** coverage nao foi instalado. "75 testes verdes" nao e "codigo coberto" — o que
+  esta medido e que 10 mutacoes morrem, evidencia mais forte que uma %, mas nao equivalente.
+- **Preflight falhou na primeira tentativa** (GU-002 inteiro sem commit). Parei, reportei, e o
+  commit de GU-002 veio antes.
+
+**Verify:** `PASS-COM-LACUNA 7/7` · 2026-07-29 · `docs/progress/github-universe/GU-003/verify.md`
+- 7/7 criterios. Diferente de GU-001 e GU-002, aqui a protecao e **real e mensuravel**: stub do
+  corpo inteiro de `colorClass` mata 21 dos 75 testes, `brightnessClass` 21, `starRadius` 5. As
+  6 mutacoes que sobreviviam antes de GU-003 morrem todas; 3 reproduzidas do zero pelo
+  verificador.
+- 🔴 **Achado novo: um teste tautologico.** `classification.test.ts:128-133` e
+  `expect(colorClass(1234)).toBe(colorClass(1234))` — compara a funcao com ela mesma. Provado
+  por mutacao: com `colorClass` reescrita para ignorar a entrada e sempre retornar
+  `'giant_orange'`, **21 testes morreram e esse nao**. Qualquer implementacao errada, se
+  deterministica, passa. O criterio 7 (pureza) esta cumprido — mas por grep, nao por esse `it`.
+- 🔴 **A lacuna do typecheck e maior do que eu documentei.** Eu enquadrei como "2 mutacoes
+  morrem so no typecheck". A causa raiz — `entities.ts` e so `interface`/`type`, sem
+  representacao em runtime — implica que **nenhum dos 20 testes de `entities.test.ts` pode
+  falhar via Vitest**, por construcao. Sao 27% da suite, nao dois casos. O arquivo nao e peso
+  morto (e o que mata E e G), mas a protecao dele vive num comando que nao esta no `task.verify`.
+- **Tabela nova que os verifies anteriores nao produziam:** testes capazes de falhar por
+  arquivo — `classification.test.ts` 47/48, `constants.test.ts` 7/7, `entities.test.ts` 0/20.
+  **54 de 75 (72%)** conseguem falhar sob o comando que a task declara.
+- ✅ **Melhoria de metodo:** mantive a de GU-002 (o verificador desenha as proprias mutacoes) e
+  acrescentei nomear no brief o modo de falha desta task — "teste que nao consegue falhar" — e
+  pedir a contagem de testes demonstravelmente falhaveis por arquivo. Os dois achados acima
+  sairam disso; nenhum apareceria numa tabela de mutacao comum.
+- **Nenhuma claim falsa** na evidencia. O padrao dos tres verifies: GU-001 tinha claim falsa de
+  exit code, GU-002 tinha enfase inflada, GU-003 tem subestimacao de tamanho.
+- 3 follow-ups herdados fechados e a fechadura conferida de forma independente. Nenhum ALTO
+  vencido em aberto. 6 novos/herdados registrados, 3 `sev=ALTO` (1 `prazo=GU-008`, 2 `GU-004`).
+- ⚠️ Quarta verificacao no mesmo contexto do executor. Sessao separada segue devida.

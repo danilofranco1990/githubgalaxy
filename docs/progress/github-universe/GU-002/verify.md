@@ -241,9 +241,9 @@ nem publicação; nenhum fps a medir, nenhuma requisição ao R2, nenhum risco d
 Herdados com `prazo=GU-002`: **nenhum**.
 
 ```
-- [ ] FOLLOWUP prazo=GU-003 sev=ALTO — teste Vitest versionado comparando GALAXY_COLORS/STAR_COLORS/TILE_MAGIC/TILE_SCHEMA_VERSION com os valores literais do SDD §2/§3 e do ADR-tiles, e assertando a ORDEM de COLOR_CLASS/BRIGHTNESS_CLASS elemento a elemento; fecha as mutacoes A, B, C, D, G, que hoje sobrevivem
-- [ ] FOLLOWUP prazo=GU-003 sev=ALTO — classification.ts deve IMPORTAR ColorClass/BrightnessClass de constants.ts, nunca redeclarar (herdado do summary.md de GU-002; segue em aberto)
-- [ ] FOLLOWUP prazo=GU-003 sev=MEDIO — assertar a presenca das 6 interfaces e dos nomes de campo de Star por consumo real (um teste que importa e usa os campos), nao por grep; fecha as mutacoes E e G
+- [x] FOLLOWUP prazo=GU-003 sev=ALTO — FECHADO em GU-003 (src/constants.test.ts): teste Vitest versionado comparando GALAXY_COLORS/STAR_COLORS/TILE_MAGIC/TILE_SCHEMA_VERSION com os valores literais do SDD §2/§3 e do ADR-tiles, e assertando a ORDEM de COLOR_CLASS/BRIGHTNESS_CLASS elemento a elemento; fecha as mutacoes A, B, C, D, G, que hoje sobrevivem
+- [x] FOLLOWUP prazo=GU-003 sev=ALTO — FECHADO em GU-003 (classification.ts:15): classification.ts deve IMPORTAR ColorClass/BrightnessClass de constants.ts, nunca redeclarar (herdado do summary.md de GU-002; segue em aberto)
+- [x] FOLLOWUP prazo=GU-003 sev=MEDIO — FECHADO em GU-003 (src/entities.test.ts, morre no typecheck): assertar a presenca das 6 interfaces e dos nomes de campo de Star por consumo real (um teste que importa e usa os campos), nao por grep; fecha as mutacoes E e G
 - [ ] FOLLOWUP prazo=GU-004 sev=ALTO — encodeTile deve consumir COLOR_CLASS/BRIGHTNESS_CLASS por indice do array compartilhado, nunca por enum proprio; e o que transforma a reordenacao da tupla em erro detectavel
 - [ ] FOLLOWUP prazo=GU-004 sev=ALTO — teste de bytes literais do header assertando 49 4E 55 47 em disco; round-trip sozinho SOBREVIVE a inversao de endianness (herdado, segue em aberto)
 - [ ] FOLLOWUP prazo=GU-008 sev=MEDIO — o CI precisa de um consumidor real de @gu/schema (ou um teste de tipo dedicado) para que `pnpm -r` passe a valer mais que `--filter`; hoje os dois sao equivalentes para toda mutacao de conteudo
