@@ -1,0 +1,108 @@
+name: CI
+
+# GU-008 — CI no GitHub Actions com filtro por pacote afetado.
+#
+# Triggers:
+# - push em QUALQUER branch (`branches: ['**']` cobre refs/heads/* e exclui tags):
+#   o fluxo de dev deste repo e por branches de feature; cada push recebe o gate.
+# - pull_request contra qualquer base (o diff e contra `origin/<base>`).
+#
+# Filtro de pacotes afetados (`pnpm --filter ...[<base>]`):
+# - PR: base = origin/<branch base> (na pratica origin/main).
+# - push: base = SHA do commit anterior ao push (`github.event.before`) — o diff cobre
+#   exatamente o que o push trouxe, inclusive no proprio main. Sem isso, num push para
+#   main o origin/main local ja aponta para o proprio HEAD e o diff ficaria vazio
+#   (CI passaria sem rodar nada — armadilha real, evitada).
+# - push de branch nova (before = zeros): fallback para origin/main (diff = branch inteira).
+# - Com `fetch-depth: 0` o historico completo existe no runner, entao tanto origin/main
+#   quanto o SHA de `before` resolvem. PR de fork: o checkout autentica contra o repo
+#   base, logo origin/main existe; se algum ref faltar, o pnpm falha de forma VISIVEL
+#   (exit != 0), nunca passa em silencio.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  ci:
+    name: Lint / typecheck / test (pacotes afetados)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout com historico completo (base do diff de pacotes)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Instalar pnpm 10.32.1 (pin exato do packageManager)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+
+      - name: Node 22 + cache do store pnpm (criterio 4)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # Criterio 5: --frozen-lockfile falha se pnpm-lock.yaml nao bater com os
+      # package.json — lockfile desatualizado derruba o CI sem depender de ninguem.
+      - name: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolver base do diff de pacotes afetados
+        id: diff-base
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="origin/${{ github.event.pull_request.base.ref }}"
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            BASE="${{ github.event.before }}"
+          else
+            BASE="origin/main"
+          fi
+          echo "base=$BASE" >> "$GITHUB_ENV"
+          echo "diff base: $BASE"
+
+      - name: Guardas de estrutura do workspace (sem apps/api; 5 pacotes; workspace:*)
+        run: node scripts/check-workspace-guards.mjs
+
+      - name: Lint dos pacotes afetados
+        run: pnpm --filter ...[${{ env.base }}] lint
+
+      - name: Typecheck dos pacotes afetados
+        run: pnpm --filter ...[${{ env.base }}] typecheck
+
+      - name: Test dos pacotes afetados
+        run: pnpm --filter ...[${{ env.base }}] test
+
+  # Criterio 6: o contrato (@gu/schema) compila isolado. Instala-se apenas o subgrafo
+  # do schema (--filter @gu/schema... = schema + dependencias), entao qualquer import
+  # de outro workspace nao resolve e derruba o typecheck. O script de isolamento
+  # reforca no nivel do package.json/tsconfig/src (roda ate sem node_modules).
+  schema-isolated:
+    name: Schema compila isolado (contrato)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar pnpm 10.32.1 (pin exato do packageManager)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+
+      - name: Node 22 + cache do store pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Instalar somente o subgrafo de @gu/schema (frozen)
+        run: pnpm install --frozen-lockfile --filter @gu/schema...
+
+      - name: Typecheck de @gu/schema isolado
+        run: pnpm --filter @gu/schema typecheck
+
+      - name: Checagem de isolamento do contrato (deps, imports, extends)
+        run: node scripts/check-schema-isolation.mjs

@@ -18,7 +18,7 @@ Formato:
 
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
-| L0 — Fundacao | GU-001 a GU-008 | 7/8 | Todos |
+| L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-108 | 0/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 0/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **7/74** (+2 DEFERRED) | |
+| **Total** | | **8/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -51,6 +51,34 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 | GU-1102 — broadcaster WebSocket | Exige processo de longa duracao (Durable Objects, plano pago) |
 
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
+
+---
+
+## GU-008 — CI no GitHub Actions com filtro por pacote afetado
+**Data:** 2026-07-31 · **Agent:** release-devops · **Evidencia:** docs/progress/github-universe/GU-008/
+
+- `.github/workflows/ci.yml`: 2 jobs. `ci` roda em push (qualquer branch) e PR:
+  checkout `fetch-depth: 0` → pnpm 10.32.1 pinado → Node 22 + cache do store →
+  `install --frozen-lockfile` → base do diff derivada do evento → guards de
+  workspace → `pnpm --filter ...[${{ env.base }}] lint|typecheck|test`.
+  `schema-isolated`: instala so o subgrafo do schema e valida isolamento.
+- **Lint criado do zero (era pré-requisito do acceptance):** ESLint 9 flat em
+  `packages/config` (base exportada como `@gu/config/eslint`) + script `lint`
+  em cada pacote + root `pnpm lint`. Primeira rodada pegou 3 erros reais
+  pré-existentes de GU-006 (mecânicos, 294 testes seguem verdes).
+- **Follow-ups do verify de GU-001 fechados:** mutações de strictness/
+  noUncheckedIndexedAccess/extends (sonda permanente `strictness-guard.ts` no
+  universe), `apps/api` e contagem de pacotes (check-workspace-guards.mjs),
+  isolamento do contrato (check-schema-isolation.mjs), e a decisão do
+  `pnpm -r build` quebrado: CI não herda build; builds reais chegam com as
+  tasks dos pacotes.
+- **Decisões medidas:** `pnpm --filter <pkg> <script>` silencia pacote sem
+  script (exit 0) → guarda GATE_SCRIPTS; `...[origin/main]` seria cego em push
+  direto para main → base do diff por evento (`github.event.before`);
+  índice literal em tupla não ganha `| undefined` → sonda com índice dinâmico.
+- Filtro testado localmente (`...[origin/main]` seleciona os 5 pacotes),
+  frozen-lockfile provado com dep fantasma (ERR_PNPM_OUTDATED_LOCKFILE),
+  actionlint 1.7.7: 0 erros.
 
 ---
 

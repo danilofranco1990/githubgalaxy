@@ -230,7 +230,16 @@ tasks:
       - pnpm -r test
     filesHint:
       - .github/workflows/ci.yml
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-008
+    completedAt: 2026-07-31T12:40:00-03:00
+    riskNotes:
+      - "O monorepo NAO tinha script de lint (medido no GU-007) — criar o lint (ESLint 9 flat em packages/config) foi escopo desta task: o acceptance exige o step lint e o verify roda pnpm lint."
+      - "MEDIDO: pnpm --filter <pkg> <script> SILENCIA pacote sem o script (exit 0 sem output) — guarda GATE_SCRIPTS em scripts/check-workspace-guards.mjs impede remocao silenciosa de lint/typecheck/test."
+      - "MEDIDO: `pnpm --filter ...[origin/main]` e cego num push direto para main (origin/main == HEAD, diff vazio). No CI a base do diff e derivada do evento (PR: origin/<base>; push: github.event.before; branch nova: origin/main)."
+      - "MEDIDO: indice LITERAL em tupla nao ganha | undefined com noUncheckedIndexedAccess — a sonda do strictness-guard usa indice dinamico, senao e cega."
+      - "Follow-up MEDIO do GU-001 (pnpm -r build quebrado): decidido aqui — CI nao herda build (steps sao install/lint/typecheck/test); builds reais chegam com as tasks dos pacotes. Mantido build na raiz."
+      - "Lint de 1a rodada pegou 3 erros pre-existentes de GU-006 (mecanicos: prefer-const, import/var nao usados); 294 testes seguem verdes."
 
   # ================================================================
   # L1 — Ingestao GH Archive -> ClickHouse  [Squad Dados]

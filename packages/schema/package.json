@@ -11,6 +11,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "lint": "eslint .",
     "gen-synthetic": "tsx src/testing/cli.ts"
   },
   "devDependencies": {

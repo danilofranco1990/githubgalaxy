@@ -36,7 +36,7 @@ import {
  */
 function resolveOutDir(out: string): string {
   if (isAbsolute(out)) return out;
-  let dir = resolve(out);
+  const dir = resolve(out);
   let cursor = process.cwd();
   for (;;) {
     if (existsSync(join(cursor, 'pnpm-workspace.yaml'))) {

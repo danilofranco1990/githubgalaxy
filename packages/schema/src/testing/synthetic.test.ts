@@ -28,7 +28,6 @@ import {
 import { parseManifest, type UniverseManifest } from '../manifest.js';
 import {
   DEFAULT_SYNTHETIC_SEED,
-  SYNTHETIC_VERSION,
   generateSyntheticTile,
   generateSyntheticUniverse,
 } from './synthetic.js';
@@ -357,7 +356,6 @@ describe('generateSyntheticUniverse — universo em disco servivel por HTTP esta
       const manifest = expectOk(readFileSync(join(dir, 'manifest.json'), 'utf8'));
       const tile = tileFromDisk(dir);
 
-      const counts = galaxyCountsFromTile(tile);
       const commits = galaxyCommitsFromTile(tile);
 
       let totalCommits = 0;
