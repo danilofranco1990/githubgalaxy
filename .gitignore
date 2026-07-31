@@ -24,6 +24,9 @@ out/
 # entao edicoes neles aparecem normalmente no git status.
 .claude/
 
+# Configuracao local do opencode (agentes e comandos locais)
+.opencode/
+
 # Dados do pipeline (GH Archive baixado, tiles gerados)
 data/
 tmp/
