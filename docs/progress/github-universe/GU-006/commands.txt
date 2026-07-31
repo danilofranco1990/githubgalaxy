@@ -1,0 +1,99 @@
+GU-006 — commands (executado em 2026-07-31, Node 22.13.1, pnpm 10.32.1, Windows)
+
+$1 — instalar tsx e @types/node como devDeps de @gu/schema
+  pnpm --filter @gu/schema add -D tsx
+  pnpm --filter @gu/schema add -D @types/node
+  -> package.json ganhou "tsx": "^4.23.1", "@types/node": "^26.1.2"; pnpm-lock.yaml atualizado
+  (warning de peer deps @rolldown/wasm32-wasi e' pre-existente, fora de escopo)
+
+$2 — typecheck do pacote (primeiro rascunho tinha 3 classes de erro)
+  pnpm --filter @gu/schema typecheck
+  -> apos correcoes (indexacao de tupla com literais, guards noUncheckedIndexedAccess):
+  (sem saida = 0 erros)
+
+$3 — suite do pacote
+  pnpm --filter @gu/schema test
+  ->  Test Files  6 passed (6)
+  ->  Tests       294 passed (294)
+  ->  Duration    3.75s
+  (1 teste falhou na primeira rodada — assercao minha com conta errada de normalizacao de
+   pesos (0.5/1.28=0.39, nao 0.63); corrigido o TESTE, nao o gerador)
+
+$4 — CLI: 100k (caso do task.verify)
+  pnpm --filter @gu/schema gen-synthetic --stars 100000 --out ./tmp/synthetic
+  -> universo sintetico gravado em .../packages/schema/tmp/synthetic
+  ->   estrelas:  100,000 (sem corte — todas no tile)
+  ->   tile raiz: tiles/0/0/0/0.bin (3,600,040 bytes)   [= 40 + 36*100000]
+  ->   manifest:  manifest.json (4,155 bytes)
+  ->   schema_version: 2.0.0 | cobertura lingu.: 95%
+  ->   tempo: 114 ms (geracao + escrita)
+
+$5 — CLI: 1M (criterio 6)
+  pnpm --filter @gu/schema gen-synthetic --stars 1000000 --out ./tmp/synthetic-1m
+  ->   estrelas:  1,000,000 (sem corte — todas no tile)
+  ->   tile raiz: tiles/0/0/0/0.bin (36,000,040 bytes)  [= 40 + 36*1000000]
+  ->   cobertura lingu.: 93%
+  ->   tempo: 967 ms (geracao + escrita)   <-- criterio <30_000 ms: PASS (folga ~30x)
+
+$6 — CLI: erros de argumento -> usage + exit 1
+  pnpm --filter @gu/schema gen-synthetic --stars abc
+  -> "erro: --stars deve ser um inteiro positivo, recebido: \"abc\"" + usage; Exit status 1
+  pnpm --filter @gu/schema gen-synthetic --unknown-flag
+  -> "erro: argumento desconhecido: \"--unknown-flag\"" + usage; Exit status 1
+
+$7 — CLI: defaults (sem argumentos)
+  pnpm --filter @gu/schema gen-synthetic
+  -> 100,000 estrelas em ./tmp/universe (relativo ao cwd do pacote), seed 1196772937
+  -> 116 ms
+
+$8 — bug pego na implementacao: gaussian() consumia 2 ou 3 valores do PRNG
+  rascunho: const u1 = rand() === 0 ? Number.EPSILON : rand();  // 2 chamadas se u1 != 0
+  corrigido para: const u1 = rand(); const u2 = rand(); const safe = u1 === 0 ? EPSILON : u1;
+  Motivo: a ordem de consumo documentada da sequencia (9 valores/estrela) e contrato do
+  determinismo; consumo variavel mudaria a sequencia a cada recalibracao silenciosamente.
+
+$9 — determinismo do CLI entre runs (mesma seed, dirs diferentes)
+  pnpm --filter @gu/schema gen-synthetic --stars 50000 --out ./tmp/cli-a --seed 42
+  pnpm --filter @gu/schema gen-synthetic --stars 50000 --out ./tmp/cli-b --seed 42
+  Get-FileHash
+  -> manifest.json: B48F64AA...123353 em ambos
+  -> tiles/0/0/0/0.bin: 692315F8...9AECC em ambos
+  -> DETERMINISTICO
+
+$10 — servibilidade por HTTP estatico (servidor node de 12 linhas, fetch real)
+  node -e "..."  (servidor na porta efemera; raiz = tmp/universe)
+  -> manifest.json -> 200 | total_devs: 100000 | galaxies: 12
+  -> tiles/0/0/0/0.bin -> 200 | 3600040 bytes
+  -> tile_index.bin -> 404 (esperado: formato do indice e contrato de GU-601; arquivo nao criado)
+
+$11 — distribuicao real medida (200k, seed default) via tsx
+  npx tsx -e "generateSyntheticTile({stars:200000,seed:0x47554e49})"
+  -> colorCounts: dwarf_blue 140013 | dwarf_white 33854 | giant_yellow 16006
+                  giant_orange 8141 | supergiant_red 1986
+  -> galaxyCounts: JavaScript 44126 | TypeScript 30075 | Python 23842 | Java 15989
+                   Rust 12011 | Go 9989 | C++ 10105 | Ruby 5922 | PHP 7983 | Swift 6107
+                   other 19847 | unknown 14004
+  -> bounds: min [-2013, -2175, -332] max [1881, 2440, 279]
+
+$12 — verificacao -r obrigatoria
+  pnpm -r typecheck  -> config/schema/universe/pipeline/web: Done (0 erros)
+  pnpm -r test       -> packages/schema: 6 files, 294 tests passed; demais: Done
+
+$13 — gap conhecido
+  pnpm lint nao existe na raiz nem nos pacotes (GU-008) — registrado no summary
+
+$14 — CORRECAO DE PONTO FINAL (orchestrator): resolucao de `--out` contra a raiz do monorepo
+  pnpm exec nao define INIT_CWD (medido: undefined no pnpm 10.32.1), entao o CLI agora resolve
+  caminhos relativos subindo ate achar pnpm-workspace.yaml. `--out ./tmp/universe` passa a
+  gravar na raiz do repo (tmp/ ja e gitignorado la), nao em packages/schema/tmp/.
+  cli.ts: resolveOutDir(out) — absoluto passa direto; sem marcador do monorepo, cai no cwd.
+
+$15 — verificacao independente do orchestrator (apos a correcao acima)
+  pnpm -r typecheck            -> 5/5 pacotes Done (0 erros)
+  pnpm -r test                 -> packages/schema: 6 files, 294 tests passed; demais Done
+  pnpm --filter @gu/schema gen-synthetic --stars 100000 --out ./tmp/synthetic
+    -> gravado em C:\Users\Danilo\Documents\Projetos\githubgalaxy\tmp\synthetic
+    -> tile 3,600,040 bytes (40 + 36*100k) | 118 ms | cobertura 95% | schema_version 2.0.0
+  pnpm --filter @gu/schema gen-synthetic --stars 1000000 --out ./tmp/synthetic-1m
+    -> gravado em ...\tmp\synthetic-1m | tile 36,000,040 bytes | 941 ms (< 30s, folga ~30x)
+  pnpm lint -> "Command lint not found" (gap GU-008, esperado)

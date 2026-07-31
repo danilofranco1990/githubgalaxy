@@ -177,9 +177,14 @@ tasks:
       - pnpm --filter @gu/schema gen-synthetic --stars 100000 --out ./tmp/synthetic
     filesHint:
       - packages/schema/src/testing/synthetic.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-006
+    completedAt: 2026-07-31T09:40:00-03:00
     riskNotes:
       - "Esta task e o que desacopla o Squad Universo do Squad Dados. Sem ela, L8 espera L6 e o caminho critico dobra."
+      - "MEDIDO: task.verify e so vitest + CLI, cegos a tipos — `pnpm -r typecheck` e passo separado obrigatorio (mesma lacuna de GU-003/04/05, follow-up prazo=GU-008)."
+      - "MEDIDO: `pnpm exec` nao define INIT_CWD (undefined no pnpm 10.32.1). O CLI resolve `--out` relativo subindo ate pnpm-workspace.yaml (raiz do monorepo) — `./tmp/universe` grava na raiz, nao em packages/schema/tmp/."
+      - "O manifest sintetico declara tile_index_url 'tile_index.bin' mas o arquivo NAO e criado: o formato do indice e contrato de GU-601 (nao inventar). Follow-up registrado na evidencia, prazo=GU-601."
 
   - id: GU-007
     agent: release-devops

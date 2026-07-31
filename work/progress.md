@@ -18,7 +18,7 @@ Formato:
 
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
-| L0 — Fundacao | GU-001 a GU-008 | 5/8 | Todos |
+| L0 — Fundacao | GU-001 a GU-008 | 6/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-108 | 0/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 0/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **5/74** (+2 DEFERRED) | |
+| **Total** | | **6/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -367,3 +367,30 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
 - **Nao validado, e por que:** `bounds.min <= bounds.max` (nenhum ADR define eixo degenerado —
   inventar limiar aqui criaria regra sem dono, FOLLOWUP `prazo=GU-604`) e faixa de f32 nas posicoes
   (problema de espacializacao, nao de transporte).
+
+## GU-006 — packages/schema: gerador de tiles sinteticos para desenvolvimento
+**Data:** 2026-07-31 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-006/
+
+- `src/testing/synthetic.ts` com `generateSyntheticTile`/`generateSyntheticUniverse` + CLI
+  `gen-synthetic` (tsx). 22 testes novos; suite vai a **294 em 6 arquivos**. 7/7 criterios.
+- **Desacopla o Squad Universo do Squad Dados** (riskNote da task): um dev roda um comando e ganha
+  universo local servivel por HTTP estatico com codec e schema REAIS, sem esperar o backfill.
+- **Distribuicao = lei de potencia piecewise** (CDF inversa por faixa de colorClass): 70% anas
+  azuis, 17% brancas, 8% amarelas, 4% laranjas, 1% vermelhas (medido em 200k: 70.0%/1.0%,
+  decrescente estrito). Limiares delegados a `classification.ts` — o gerador nunca replica a
+  regra inviolavel #2; teste verifica estrela a estrela que a classe do tile == `colorClass(massa)`.
+- **Determinismo byte a byte:** PRNG mulberry32 proprio (seed default `0x47554e49` = "GUNI"),
+  `version` do manifest fixo (`2026-01-01T00:00:00Z`, sobreponivel), proibidos `Math.random`/
+  `Date.now` no caminho de dados. Bug pego: Box-Muller consumia 2 ou 3 valores do PRNG conforme o
+  sorteio — a ordem de consumo da sequencia e contrato do determinismo; corrigido para 2 fixos.
+- **Divergencias deliberadas e registradas:** octree de profundidade 0 (1 tile raiz,
+  `tile_capacity === stars`, nao 8192 do ADR — o manifest declara a verdade do universo
+  sintetico, sem corte); `tile_index_url: "tile_index.bin"` sem arquivo (formato e contrato de
+  GU-601 — nao inventar); repos/orgs/nebulas honestamente 0; `language_coverage_pct` calculado
+  dos commits reais (93-95% medido), nao inventado.
+- **Correcao de ponto final (orchestrator):** `--out` relativo resolvia para `packages/schema/tmp/`
+  (cwd do pacote sob `pnpm --filter`). `INIT_CWD` e undefined no pnpm 10 (medido); o CLI agora sobe
+  ate achar `pnpm-workspace.yaml` e resolve contra a raiz do monorepo — `./tmp/universe` grava onde
+  o dev olha. A API mantem semantica de biblioteca (cwd).
+- **Performance:** 1M estrelas em **941 ms** (CLI completo, re-verificacao final) vs teto de 30s —
+  folga ~30x. Tile de 1M = 36.000.040 bytes (40 + 36N, sem corte).

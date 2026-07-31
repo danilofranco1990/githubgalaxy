@@ -10,3 +10,4 @@ export * from './constants.js';
 export * from './classification.js';
 export * from './tile-codec.js';
 export * from './manifest.js';
+export * from './testing/synthetic.js';
