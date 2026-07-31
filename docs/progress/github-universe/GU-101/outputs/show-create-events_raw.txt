@@ -1,0 +1,18 @@
+CREATE TABLE default.events_raw
+(
+    `event_id` UInt64,
+    `event_type` LowCardinality(String) CODEC(ZSTD(1)),
+    `actor_id` UInt32,
+    `actor_login` String CODEC(ZSTD(1)),
+    `repo_id` UInt32,
+    `repo_name` String CODEC(ZSTD(1)),
+    `org_id` Nullable(UInt32),
+    `created_at` DateTime CODEC(DoubleDelta, ZSTD(1)),
+    `push_distinct_size` UInt16,
+    `push_size` UInt16,
+    `ref` String CODEC(ZSTD(1))
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (event_type, repo_name, created_at)
+SETTINGS index_granularity = 8192

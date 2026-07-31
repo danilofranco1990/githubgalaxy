@@ -19,7 +19,7 @@ Formato:
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
-| L1 — Ingestao | GU-101 a GU-108 | 0/8 | Dados |
+| L1 — Ingestao | GU-101 a GU-108 | 1/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 0/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **8/74** (+2 DEFERRED) | |
+| **Total** | | **9/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,31 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-101 — Schema ClickHouse: events_raw particionado e ordenado
+**Data:** 2026-07-31 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-101/
+
+- `infra/clickhouse/schema.sql`: `events_raw` MergeTree, 11 colunas exatas do
+  acceptance, `PARTITION BY toYYYYMM(created_at)`, `ORDER BY (event_type,
+  repo_name, created_at)`, LowCardinality em event_type, codecs ZSTD nas
+  strings + DoubleDelta em created_at, sem TTL, `CREATE TABLE IF NOT EXISTS`.
+  Aplicado e reaplicado (idempotente) via `task.verify` — 8/8 criterios.
+- **RiskNote tratado com evidencia:** o `ORDER BY` foi validado contra as 3
+  formas de query de L3 antes de fechar — `EXPLAIN indexes=1` com amostras
+  reais (6+3 linhas, 2 event types, 3 repos, 2 janelas): o filtro de igualdade
+  de `event_type` e prefixo direto do PrimaryKey, `toYYYYMM(created_at)` podou
+  particoes, `created_at` entrou na condicao da janela. Amostras removidas ao
+  fim (tabela volta a 0 linhas; GU-102/103 dedup por event_id nao herda lixo).
+- **Decisao (unico arquivo fora do filesHint):** `compose.yml` ganhou o volume
+  `../clickhouse:/infra/clickhouse:ro` — o `task.verify` roda o
+  `clickhouse-client` DENTRO do container e `--queries-file
+  infra/clickhouse/schema.sql` e resolvido no filesystem do container, nao no
+  host; sem o mount o comando de verificacao da propria task falharia.
+- **Decisao:** `created_at` ficou `CODEC(DoubleDelta, ZSTD)` (DoubleDelta so
+  e delta, nao compressao de entropia; ZSTD em seguida e a combinacao padrao)
+  e `event_type` tambem ganhou ZSTD por ser coluna string.
+- `pnpm -r typecheck` 5/5, `pnpm lint` 5/5, `pnpm -r test` 294 verdes — nada
+  quebrou (nenhum codigo TS mudou).
 
 ## GU-008 — CI no GitHub Actions com filtro por pacote afetado
 **Data:** 2026-07-31 · **Agent:** release-devops · **Evidencia:** docs/progress/github-universe/GU-008/

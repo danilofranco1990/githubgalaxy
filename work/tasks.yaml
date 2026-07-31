@@ -262,7 +262,9 @@ tasks:
       - docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --queries-file infra/clickhouse/schema.sql
     filesHint:
       - infra/clickhouse/schema.sql
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-101
+    completedAt: 2026-07-31T10:56:19-03:00
     riskNotes:
       - "ORDER BY errado aqui custa dias de reingestao. Validar plano de query das agregacoes de L3 antes de fechar."
 

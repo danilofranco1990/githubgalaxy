@@ -1,0 +1,133 @@
+# GU-101 — commands (rodados na maquina do owner, Windows/PowerShell)
+
+Todos os comandos rodam da raiz do monorepo.
+
+## 0) Preflight
+
+PS> git status --porcelain
+(nada — arvore limpa)
+
+PS> python -c "...sanity do backlog..."
+backlog OK - 76 tasks
+
+## 1) Cria o schema e aplica (1a vez)
+
+PS> docker compose -f infra/docker/compose.yml up -d clickhouse
+ Container universe-clickhouse  Recreate
+ Container universe-clickhouse  Recreated
+ Container universe-clickhouse  Starting
+ Container universe-clickhouse  Started
+(volume de dados preservado — sem -v)
+
+PS> docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --queries-file infra/clickhouse/schema.sql
+(exit 0, sem saida)
+
+## 2) SHOW CREATE TABLE — confere os 8 criterios
+
+PS> docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --query "SHOW CREATE TABLE events_raw"
+
+CREATE TABLE default.events_raw
+(
+    `event_id` UInt64,
+    `event_type` LowCardinality(String) CODEC(ZSTD(1)),
+    `actor_id` UInt32,
+    `actor_login` String CODEC(ZSTD(1)),
+    `repo_id` UInt32,
+    `repo_name` String CODEC(ZSTD(1)),
+    `org_id` Nullable(UInt32),
+    `created_at` DateTime CODEC(DoubleDelta, ZSTD(1)),
+    `push_distinct_size` UInt16,
+    `push_size` UInt16,
+    `ref` String CODEC(ZSTD(1))
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (event_type, repo_name, created_at)
+SETTINGS index_granularity = 8192
+
+(11 colunas, tipos/ordem do acceptance; MergeTree; partition; order by;
+LowCardinality; codecs ZSTD nas strings e DoubleDelta+ZSTD em created_at;
+SEM clausula TTL)
+
+## 2b) Idempotencia — 2a aplicacao do mesmo arquivo
+
+PS> docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --queries-file infra/clickhouse/schema.sql
+(exit 0, sem saida, tabela intacta)
+
+## 3) Amostras para validar o plano de query de L3 (6 + 3 linhas)
+
+PS> docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --multiquery --query "
+INSERT INTO events_raw ... VALUES (1,'PushEvent',101,'alice',501,'alice/alpha',0,'2024-01-05 10:00:00',3,3,'refs/heads/main'),
+(2,'PushEvent',101,'alice',501,'alice/alpha',0,'2024-01-15 11:00:00',5,6,'refs/heads/main'),
+(3,'PushEvent',102,'bob',502,'bob/beta',NULL,'2024-02-01 12:00:00',2,2,'refs/heads/dev'),
+(4,'WatchEvent',103,'carol',501,'alice/alpha',0,'2024-02-10 13:00:00',0,0,''),
+(5,'WatchEvent',104,'dave',502,'bob/beta',NULL,'2024-02-11 14:00:00',0,0,''),
+(6,'PushEvent',105,'erin',503,'erin/gamma',NULL,'2024-03-01 15:00:00',1,1,'refs/heads/main');"
+(exit 0)
++ (7,'PushEvent',101,'alice',501,'alice/alpha',0,'2026-07-01 10:00:00',4,4,'refs/heads/main'),
+  (8,'PushEvent',102,'bob',502,'bob/beta',NULL,'2026-07-02 11:00:00',1,1,'refs/heads/dev'),
+  (9,'WatchEvent',103,'carol',501,'alice/alpha',0,'2026-07-03 12:00:00',0,0,'');
+
+## 4) EXPLAIN indexes=1 das 3 formas de query de L3
+
+PS> ... clickhouse-client --query "EXPLAIN indexes=1 SELECT actor_id, toYYYYMM(created_at) AS m, sum(push_distinct_size) FROM events_raw WHERE event_type='PushEvent' GROUP BY actor_id, m"
+  ReadFromMergeTree (default.events_raw)
+    Indexes:
+      MinMax     Condition: true                     Parts: 3/3  Granules: 3/3
+      Partition  Condition: true                     Parts: 3/3  Granules: 3/3
+      PrimaryKey Keys: event_type
+                 Condition: (event_type in ['PushEvent', 'PushEvent'])   Parts: 3/3  Granules: 3/3
+
+PS> ... clickhouse-client --query "EXPLAIN indexes=1 SELECT repo_name, count() FROM events_raw WHERE event_type='WatchEvent' GROUP BY repo_name"
+    Indexes:
+      MinMax     Condition: true                     Parts: 3/3  Granules: 3/3
+      Partition  Condition: true                     Parts: 3/3  Granules: 3/3
+      PrimaryKey Keys: event_type
+                 Condition: (event_type in ['WatchEvent', 'WatchEvent'])  Parts: 1/3  Granules: 1/3
+
+PS> ... clickhouse-client --query "EXPLAIN indexes=1 SELECT repo_name, sum(push_distinct_size) FROM events_raw WHERE event_type='PushEvent' AND created_at >= now() - INTERVAL 12 MONTH GROUP BY repo_name"
+    Indexes:
+      MinMax     Keys: created_at   Condition: (created_at in [1753970081, +Inf))   Parts: 1/4  Granules: 1/4
+      Partition  Keys: toYYYYMM(created_at)  Condition: (toYYYYMM(created_at) in [202507, +Inf))  Parts: 1/1  Granules: 1/1
+      PrimaryKey Keys: event_type, created_at
+                 Condition: and((created_at in [1753970081, +Inf)), (event_type in ['PushEvent', 'PushEvent']))
+                 Parts: 1/1  Granules: 1/1
+
+(antes das linhas de 2026: a mesma query podou 4 partes para 0/0 — janela
+fora dos dados; a particao por mes funcionou nos dois sentidos)
+
+## 4b) Resultados das agregacoes sobre as amostras (corretos)
+
+commits por dev/mes    101  202401  8     (3+5)
+commits por dev/mes    102  202402  2
+commits por dev/mes    105  202403  1
+commits por dev/mes    101  202607  4
+commits por dev/mes    102  202607  1
+stars por repo         alice/alpha  2
+stars por repo         bob/beta     1
+linguagem (12m)        alice/alpha  4
+linguagem (12m)        bob/beta     1     (so linhas dentro da janela)
+
+## 5) Limpeza das amostras
+
+PS> ... clickhouse-client --multiquery --query "DELETE FROM events_raw WHERE event_id IN (1,2,3,4,5,6,7,8,9); SELECT count() AS remaining FROM events_raw;"
+0
+
+(tabela vazia de novo; GU-102/103 comeca com 0 linhas)
+
+## 6) Compose valido apos o mount novo
+
+PS> docker compose -f infra/docker/compose.yml config --quiet
+(exit 0)
+
+## 7) Monorepo intacto (nenhum codigo TS mudou)
+
+PS> pnpm -r typecheck
+  packages/config, packages/schema, packages/pipeline, packages/universe, apps/web
+  — 5/5 Done, 0 erros
+
+PS> pnpm lint
+  — 5/5 Done, 0 erros
+
+PS> pnpm -r test
+  packages/schema: Test Files 6 passed, Tests 294 passed (294)

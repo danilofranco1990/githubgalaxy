@@ -49,6 +49,10 @@ services:
       # Limite de memoria ~8 GB (15,9 GB na maquina): arquivo proprio de
       # override, GU-1201 revisita o mesmo limite.
       - ./clickhouse/config.d/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro
+      # DDL versionado do GU-101 em diante. Montado em /infra/clickhouse para
+      # que o comando de verificacao do GU-101 rode como escrito:
+      #   clickhouse-client --queries-file infra/clickhouse/schema.sql
+      - ../clickhouse:/infra/clickhouse:ro
     ulimits:
       nofile:
         soft: 262144
