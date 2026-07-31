@@ -152,7 +152,13 @@ tasks:
       - pnpm --filter @gu/schema test
     filesHint:
       - packages/schema/src/manifest.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-005
+    completedAt: 2026-07-30T00:20:00-03:00
+    riskNotes:
+      - "O ADR-tiles nao define o que torna um schema_version 'incompativel'. Decidido em GU-005: major(schema_version) === TILE_SCHEMA_VERSION, sem segunda constante de versao. Se o owner quiser versoes independentes para manifest e tile, e aqui que se muda."
+      - "MEDIDO: task.verify e so o vitest, cego a tipos (mesma lacuna de GU-003/GU-004, follow-up prazo=GU-008 em aberto)."
+      - "entities.ts:104 tipa Galaxy.name como GalaxyLanguage (12 chaves) mas o ADR diz ~200 galaxias. O manifest aceita string, fiel ao ADR. Divergencia registrada, nao corrigida — follow-up prazo=GU-501."
 
   - id: GU-006
     agent: data-engineer

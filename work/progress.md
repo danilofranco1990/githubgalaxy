@@ -18,7 +18,7 @@ Formato:
 
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
-| L0 — Fundacao | GU-001 a GU-008 | 4/8 | Todos |
+| L0 — Fundacao | GU-001 a GU-008 | 5/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-108 | 0/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 0/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **3/74** (+2 DEFERRED) | |
+| **Total** | | **5/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -319,3 +319,51 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
   exit code, GU-002 enfase inflada, GU-003 subestimacao de tamanho, GU-004 **atribuicao generosa**.
 - 🟡 `pnpm lint` nao existe em nenhum `package.json` do monorepo. Esperado nesta camada (e GU-008),
   registrado para nao passar por regressao depois.
+
+## GU-005 — packages/schema: UniverseManifest com validacao Zod
+**Data:** 2026-07-30 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-005/
+
+- `manifest.ts` com `UniverseManifestSchema` (Zod 4.4.3), `UniverseManifest` por `z.infer` e
+  `parseManifest` que **nunca lanca**. 132 testes novos; suite do pacote vai a **272 em 5
+  arquivos**. 6/6 criterios.
+- ✅ **Preflight passou de primeira — a primeira vez em 4 tasks.** GU-002, GU-003 e GU-004 falharam
+  todas pelo mesmo motivo (a task anterior inteira sem commit). O `/commit` ao fim de GU-004
+  quebrou o padrao; vale manter.
+- **O criterio 3 e a regra inviolavel #6 virando mecanismo, nao documentacao.** GU-406 recorta ~5M
+  orgs para 2000, GU-405 recorta topics para top 20 por galaxia. O schema agora REJEITA manifest
+  que minta sobre o proprio recorte: `included > total` e `array.length != included`, nos dois
+  casos, com o `path` do campo culpado. Um manifest que diz "2000 incluidas" e entrega 3 nao passa.
+  Estritamente mais restritivo que o criterio, que so pedia os campos.
+- 🟡 **Decisao que o ADR nao tomou:** o ADR mostra `schema_version: "2.0.0"` no manifest e
+  `schema_version 2` no header do tile, mas nao define o que e "incompativel" — e o criterio 6
+  exige testar exatamente isso. Decidido aqui: **mesma versao de formato em dois lugares**, o tile
+  guarda o major porque so cabe u16. Compatibilidade = `major === TILE_SCHEMA_VERSION`, importado
+  de `constants.ts`, **sem segunda constante de versao**. Diferente de GU-004, aqui nao havia
+  contradicao entre criterios (so ausencia de definicao), entao segui sob premissa declarada em
+  vez de parar. Registrado em `riskNotes` para o verify cobrar.
+- **`VALIDATION_THREW`, o 4o codigo de erro, existe por um motivo medido:** `safeParse` do Zod
+  **lanca** se a entrada explodir ao ser lida (getter hostil). Sem `try/catch` haveria *uma*
+  entrada capaz de derrubar o boot, e o criterio diz "nunca". Verificado por script proprio: 11 de
+  11 entradas hostis devolvem Result, incluindo `{ get version() { throw } }`.
+- **Decisao:** `z.object` (strip), nao `strictObject`. E o que torna a forward-compat de minor
+  real — manifest 2.1.0 com campo novo carrega num cliente 2.0.0. Consequencia assumida e testada:
+  campo extra some do objeto validado.
+- **Decisao:** o gate de 85% **nao** entra no schema. Transporte e politica de release sao coisas
+  diferentes: um cliente que ja baixou manifest de 80% deve renderizar com aviso, nao recusar boot.
+  O schema so garante que o numero existe e esta em 0..100. O gate e de GU-205/GU-605.
+- **Decisao:** `parseManifest` aceita `string` alem de `unknown`. Deixar o `JSON.parse` no chamador
+  criaria um ponto de `throw` fora do contrato — exatamente o que o criterio proibe.
+- **Mutacao:** desativar a guarda de recorte mata 2 testes; renomear `tile_index_url` para
+  camelCase mata **39**. A segunda e a que protege o wire format — o manifest e snake_case porque e
+  JSON de outra maquina, e renomear em silencio e o modo de falha real.
+- ✅ **Licao de GU-004 aplicada:** nada de assercao derivada da propria fonte. Nomes de campo nos
+  testes sao literais escritos a mao, nunca `Object.keys(Schema.shape)` — que e exatamente o erro
+  que deixou 65 testes verdes com `COLOR_CLASS` reordenada.
+- 🔴 **Achado fora do escopo, registrado e NAO corrigido:** `entities.ts:104` tipa `Galaxy.name`
+  como `GalaxyLanguage` (12 chaves de `GALAXY_COLORS`), mas o ADR-tiles diz **~200 galaxias** e
+  GU-405 assume "200 galaxias x 20 topics". 12 != 200. O manifest aceita string, fiel ao ADR.
+  Mexer em `entities.ts` seria refatoracao oportunista em deliverable de GU-002. Precisa de
+  decisao: `Galaxy.name: string` ou ADR que reduza o universo a 12 galaxias. FOLLOWUP `prazo=GU-501`.
+- **Nao validado, e por que:** `bounds.min <= bounds.max` (nenhum ADR define eixo degenerado —
+  inventar limiar aqui criaria regra sem dono, FOLLOWUP `prazo=GU-604`) e faixa de f32 nas posicoes
+  (problema de espacializacao, nao de transporte).

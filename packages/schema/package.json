@@ -16,5 +16,8 @@
     "@gu/config": "workspace:*",
     "typescript": "^5.7.3",
     "vitest": "^4.1.10"
+  },
+  "dependencies": {
+    "zod": "^4.4.3"
   }
 }

@@ -9,3 +9,4 @@ export * from './entities.js';
 export * from './constants.js';
 export * from './classification.js';
 export * from './tile-codec.js';
+export * from './manifest.js';
