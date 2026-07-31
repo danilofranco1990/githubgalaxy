@@ -467,7 +467,9 @@ tasks:
     filesHint:
       - infra/postgres/migrations/001_repo_languages.sql
       - packages/pipeline/src/db/migrate.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-203
+    completedAt: 2026-07-31T12:00:00-03:00
 
   - id: GU-204
     agent: data-engineer

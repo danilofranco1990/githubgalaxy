@@ -1,0 +1,99 @@
+GU-203 — Migrations iniciais — repo_languages, pipeline_runs e tile_manifest
+Commands capturados em 2026-07-31 (Windows PowerShell, raiz do repo)
+
+0) Diagnostico de ambiente (servico local tomou a porta 5432)
+-------------------------------------------------------------
+Probe: localhost:5432 -> bancos de OUTRO projeto (erp_omie, sap_business_one,
+totvs_protheus); container universe-postgres inalcancavel (IP 172.19.0.2 com
+timeout; restart do container nao muda o roteamento). Servico
+postgresql-x64-16 (PostgreSQL 16 nativo do Windows, StartMode Auto) parado via
+elevacao UAC. Apos parar: localhost:5432 -> postgres/template0/template1/universe
+(container).
+
+1) task.verify — pnpm --filter @gu/pipeline migrate:up (1a execucao)
+--------------------------------------------------------------------
+> @gu/pipeline@0.0.0 migrate:up C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> tsx src/db/migrate.ts
+
+applied 001_initial.sql
+schema_migrations: 1 applied, 0 skipped
+
+Exit 0.
+
+Conferencia no container:
+docker exec universe-postgres psql -U postgres -d universe -c "\dt"
+  public | pipeline_runs     | table | postgres
+  public | repo_languages    | table | postgres
+  public | schema_migrations | table | postgres
+  public | tile_manifest     | table | postgres
+docker exec universe-postgres psql -U postgres -d universe -c "SELECT version, name, applied_at FROM schema_migrations"
+  001_initial.sql | 001_initial.sql | 2026-07-31 14:37:47.290619+00
+
+2) task.verify — pnpm --filter @gu/pipeline migrate:up (2a execucao, idempotencia real)
+---------------------------------------------------------------------------------------
+> @gu/pipeline@0.0.0 migrate:up C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> tsx src/db/migrate.ts
+
+skipped 001_initial.sql
+schema_migrations: 0 applied, 1 skipped
+
+Exit 0.
+
+3) task.verify — pnpm --filter @gu/pipeline test src/db/migrate.test.ts
+-----------------------------------------------------------------------
+> @gu/pipeline@0.0.0 test C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> vitest run "src/db/migrate.test.ts"
+
+ RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/pipeline
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  11:38:03
+   Duration  8.76s (transform 57ms, setup 0ms, import 202ms, tests 8.22s, environment 0ms)
+
+Exit 0.
+
+Testes:
+- applies the repo migrations twice without failing and records every file
+  (2a aplicacao: applied=[], skipped=1a; schema_migrations contem todos)
+- creates the three tables with the acceptance contract columns and indexes
+  (information_schema: 6/6 colunas repo_languages, 8/8 pipeline_runs,
+  7/7 tile_manifest; pg_indexes: 7 indices exatos)
+- does not record a failed migration and applies it on the next run
+  (002_bad.sql com erro sintatico: nao registrado, tabela nao criada,
+  retry apos correcao aplica so ele)
+
+4) pnpm -r typecheck
+--------------------
+Scope: 5 of 6 workspace projects
+packages/config typecheck$ tsc --noEmit   Done
+packages/schema typecheck$ tsc --noEmit   Done
+packages/pipeline typecheck$ tsc --noEmit Done
+packages/universe typecheck$ tsc --noEmit Done
+apps/web typecheck$ tsc --noEmit          Done
+
+Exit 0.
+
+5) pnpm lint
+------------
+Scope: 5 of 6 workspace projects
+packages/config lint$ eslint .   Done
+packages/schema lint$ eslint .   Done
+packages/pipeline lint$ eslint . Done
+packages/universe lint$ eslint . Done
+apps/web lint$ eslint .          Done
+
+Exit 0.
+
+6) pnpm -r test
+---------------
+packages/schema test$ vitest run
+  Test Files  6 passed (6)
+       Tests  294 passed (294)
+packages/pipeline test$ vitest run
+  Test Files  2 passed (2)
+       Tests  23 passed (23)
+
+Exit 0.
+
+Resumo: 5/5 comandos de verificacao com exit 0; 317 testes verdes.

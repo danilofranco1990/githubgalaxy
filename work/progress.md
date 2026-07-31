@@ -20,7 +20,7 @@ Formato:
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-108 | 2/8 | Dados |
-| L2 — Linguagem | GU-201 a GU-205 | 0/5 | Dados |
+| L2 — Linguagem | GU-201 a GU-205 | 1/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **10/74** (+2 DEFERRED) | |
+| **Total** | | **11/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -128,6 +128,35 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
 - Filtro testado localmente (`...[origin/main]` seleciona os 5 pacotes),
   frozen-lockfile provado com dep fantasma (ERR_PNPM_OUTDATED_LOCKFILE),
   actionlint 1.7.7: 0 erros.
+
+---
+
+## GU-203 — Migrations iniciais — repo_languages, pipeline_runs e tile_manifest
+**Data:** 2026-07-31 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-203/
+
+- `infra/postgres/migrations/001_initial.sql` (3 tabelas do Postgres — donas
+  da fatia curada/mutavel/relacional, ADR-divisao-de-armazenamento) +
+  `packages/pipeline/src/db/migrate.ts` (runner forward-only idempotente com
+  `schema_migrations`; CLI `migrate:up` via tsx; `pg` + `@types/pg`).
+  `001_initial.sql` e o contrato — o filesHint dizia `001_repo_languages.sql`
+  (divergencia do backlog registrada).
+- **Decisao:** `UNIQUE (stage, target)` em `pipeline_runs` — indice (acceptance
+  #7) + semantica de checkpoint: reprocessar a hora nao duplica linha (P0);
+  GU-103 faz upsert.
+- **Decisao:** SQL estrito sem `IF NOT EXISTS` — idempotencia e do runner via
+  `schema_migrations` (1 transacao por migration, ROLLBACK em falha, exit 1);
+  `IF NOT EXISTS` mascararia drift silencioso. Migration com erro nao e
+  registrada e re-tenta no proximo run (testado).
+- **Decisao:** diretorio de migrations por `import.meta.url` (INIT_CWD e
+  undefined no pnpm 10, medido no GU-006); config por env com defaults do
+  compose; bbox REAL[] com CHECK de aridade 6.
+- **Desvio de ambiente resolvido (fora do escopo):** servico PostgreSQL 16
+  nativo do Windows (`postgresql-x64-16`, StartMode Auto) tomou a porta 5432 e
+  o `migrate:up` caia nos bancos de outro projeto (3D000). Servico PARADO via
+  UAC; verify rodou contra o container real. Segue parado — religar com
+  `net start postgresql-x64-16`; recomendacao: StartMode Manual ou outra porta.
+- `task.verify` 2/2 PASS; `pnpm -r typecheck` 5/5; `pnpm lint` 5/5;
+  `pnpm -r test` 294 (schema) + 23 (pipeline) verdes.
 
 ---
 

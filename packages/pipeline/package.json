@@ -11,15 +11,19 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "migrate:up": "tsx src/db/migrate.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1100.0",
-    "@gu/schema": "workspace:*"
+    "@gu/schema": "workspace:*",
+    "pg": "^8.16.3"
   },
   "devDependencies": {
     "@gu/config": "workspace:*",
     "@types/node": "^26.1.2",
+    "@types/pg": "^8.15.0",
+    "tsx": "^4.23.1",
     "typescript": "^5.7.3",
     "vitest": "^4.1.10"
   }
