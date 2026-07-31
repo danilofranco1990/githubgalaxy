@@ -1,0 +1,81 @@
+GU-102 — Downloader de arquivos horarios do GH Archive
+Commands capturados em 2026-07-31 (Windows PowerShell, raiz do repo)
+
+1) task.verify — pnpm --filter @gu/pipeline test src/ingest/downloader.test.ts
+----------------------------------------------------------------------------
+> @gu/pipeline@0.0.0 test C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> vitest run "src/ingest/downloader.test.ts"
+
+ RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/pipeline
+
+ Test Files  1 passed (1)
+      Tests  20 passed (20)
+   Start at  11:09:40
+   Duration  968ms (transform 78ms, setup 0ms, import 284ms, tests 438ms, environment 0ms)
+
+Exit 0.
+
+2) pnpm -r typecheck
+--------------------
+Scope: 5 of 6 workspace projects
+packages/config typecheck$ tsc --noEmit
+packages/config typecheck: Done
+packages/schema typecheck$ tsc --noEmit
+packages/schema typecheck: Done
+packages/pipeline typecheck$ tsc --noEmit
+packages/universe typecheck$ tsc --noEmit
+packages/universe typecheck: Done
+packages/pipeline typecheck: Done
+apps/web typecheck$ tsc --noEmit
+apps/web typecheck: Done
+
+Exit 0.
+
+3) pnpm lint
+------------
+> githubgalaxy@0.0.0 lint C:\Users\Danilo\Documents\Projetos\githubgalaxy
+> pnpm -r lint
+
+Scope: 5 of 6 workspace projects
+packages/config lint$ eslint .
+packages/config lint: Done
+packages/schema lint$ eslint .
+packages/schema lint: Done
+packages/universe lint$ eslint .
+packages/pipeline lint$ eslint .
+packages/universe lint: Done
+packages/pipeline lint: Done
+apps/web lint$ eslint .
+apps/web lint: Done
+
+Exit 0.
+
+4) pnpm -r test
+---------------
+Scope: 5 of 6 workspace projects
+packages/schema test$ vitest run
+packages/schema test:  RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/schema
+packages/schema test:  Test Files  6 passed (6)
+packages/schema test:       Tests  294 passed (294)
+packages/schema test:    Start at  11:10:11
+packages/schema test:    Duration  4.18s (transform 554ms, setup 0ms, import 1.10s, tests 3.66s, environment 1ms)
+packages/schema test: Done
+packages/pipeline test$ vitest run
+packages/pipeline test:  RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/pipeline
+packages/pipeline test:  Test Files  1 passed (1)
+packages/pipeline test:       Tests  20 passed (20)
+packages/pipeline test:    Start at  11:10:16
+packages/pipeline test:    Duration  1.00s (transform 83ms, setup 0ms, import 305ms, tests 446ms, environment 0ms)
+packages/pipeline test: Done
+
+Exit 0.
+
+5) pnpm install (apos editar packages/pipeline/package.json)
+-----------------------------------------------------------
+Scope: all 6 workspace projects
+Packages: +26
+Done in 11.2s using pnpm v10.32.1
+Aviso de peer dependency pre-existente do stack vite/rolldown (wasm bindings),
+nao relacionado a esta task.
+
+6) pnpm view @aws-sdk/client-s3 version  -> 3.1100.0 (usado no package.json)

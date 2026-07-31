@@ -19,7 +19,7 @@ Formato:
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
-| L1 — Ingestao | GU-101 a GU-108 | 1/8 | Dados |
+| L1 — Ingestao | GU-101 a GU-108 | 2/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 0/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **9/74** (+2 DEFERRED) | |
+| **Total** | | **10/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -78,6 +78,30 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
   e `event_type` tambem ganhou ZSTD por ser coluna string.
 - `pnpm -r typecheck` 5/5, `pnpm lint` 5/5, `pnpm -r test` 294 verdes — nada
   quebrou (nenhum codigo TS mudou).
+
+## GU-102 — Downloader de arquivos horarios do GH Archive
+**Data:** 2026-07-31 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-102/
+
+- `packages/pipeline/src/ingest/downloader.ts`: `GhArchiveDownloader` com
+  concorrencia default 8, retries default 5 com backoff exponencial (base 1s,
+  cap 30s, aplicado em 429/5xx), resultado union
+  `downloaded | gap | error` — 404 e lacuna conhecida, loga e segue.
+  Integridade do gzip verificada por stream zlib apos gravar; falhou apaga o
+  arquivo (`GZIP_INTEGRITY`). Retomada: partial em disco -> `Range:
+  bytes=<size>-`; 206 append; 200 recomeca; reset no meio do corpo -> flush
+  gracioso + retry do novo offset.
+- `S3MirrorClient` (`@aws-sdk/client-s3`, dependency — usado em runtime pelo
+  build local, convencao igual ao zod no schema): endpoint/forcePathStyle
+  configuraveis (MinIO local, R2 em prod), best-effort — falha do mirror nao
+  falha o download, mas e contabilizada no resultado e no log.
+- **Decisao:** no erro de rede, o stream de escrita recebe `end()` e a
+  rejeicao espera `close` — `destroy()` descartava os ultimos bytes recebidos
+  (pego por teste: retomada esperava `bytes=50-` e mandava sem Range).
+- **Decisao:** `gunzip.resume()` antes de escutar `end` na verificacao —
+  Transform so emite `end` com o lado readable consumido; sem isso a
+  verificacao pendura (10 timeouts na 1a rodada).
+- `task.verify` 20/20 PASS; `pnpm -r typecheck` 5/5; `pnpm lint` 5/5;
+  `pnpm -r test` 294 (schema) + 20 (pipeline) verdes.
 
 ## GU-008 — CI no GitHub Actions com filtro por pacote afetado
 **Data:** 2026-07-31 · **Agent:** release-devops · **Evidencia:** docs/progress/github-universe/GU-008/
