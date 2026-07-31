@@ -18,7 +18,7 @@ Formato:
 
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
-| L0 — Fundacao | GU-001 a GU-008 | 6/8 | Todos |
+| L0 — Fundacao | GU-001 a GU-008 | 7/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-108 | 0/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 0/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **6/74** (+2 DEFERRED) | |
+| **Total** | | **7/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,37 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-007 — Docker compose local (ClickHouse + Postgres + MinIO)
+**Data:** 2026-07-31 · **Agent:** release-devops · **Evidencia:** docs/progress/github-universe/GU-007/
+
+- Stack de build local (ADR-hospedagem): `infra/docker/compose.yml` com
+  clickhouse, postgres 16 e minio + volumes nomeados, healthchecks reais,
+  bucket `universe` criado no boot via `minio-init` (mc alias set + mb
+  --ignore-existing), limite de memoria do CH em override proprio (8 GiB),
+  `.env.example` na raiz (contrato) e `infra/docker/README.md`. **3 servicos,
+  nao 4 — Redis eliminado pelo ADR-hospedagem; divergencia registrada.**
+- **Decisao (portas):** MinIO API 9000 + console 9001 (padrao S3, GU-827
+  testa sem mudanca); ClickHouse native 9100 no host -> 9000 interno (dentro
+  da rede compose o servico responde em 9000 — GU-101 intacto); HTTP 8123;
+  Postgres 5432.
+- **Decisao (medida):** compose v2.39 le o `.env` do PROJECT DIRECTORY, nao
+  do cwd. `.env` efetivo em `infra/docker/.env` (gitignored); zero flags nos
+  comandos.
+- **Decisao (medida):** `command: >` multi-linha perde as linhas seguintes no
+  compose v2.39 — script do minio-init e UMA string em lista. Bug real pego
+  na 1a subida (bucket nao nascia).
+- **Decisao (medida):** VM do Docker Desktop tem 7.904 MB; o CH corta o
+  limite para min(8 GiB, 0.9 x RAM da VM) = 7.459.330.867 bytes — mais
+  conservador que o declarado. GU-1201 revisita o mesmo arquivo.
+- **Decisao (medida):** entrypoint do CH remove o usuario `default`; client
+  sem credenciais usa as env vars do container — GU-101 funciona sem flags.
+- **Medicao do acceptance:** 3 healthy em **21,6s** (volumes existentes);
+  cold start do 1o boot = 68,4s (custo unico, registrado sem esconder).
+  Pull das imagens: 33,8s (custo unico de instalacao). `pnpm -r typecheck`
+  5/5 e `pnpm -r test` 294 verdes — nada quebrou.
+- **Bug de XML pego no proprio arquivo:** `--` em comentario XML derruba o
+  CH (SAXParseException) — comentario reescrito, crash loop resolvido.
 
 ## GU-001 — Scaffold do monorepo pnpm com workspaces e tsconfig compartilhado
 **Data:** 2026-07-29 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-001/

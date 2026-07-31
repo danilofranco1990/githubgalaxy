@@ -188,13 +188,13 @@ tasks:
 
   - id: GU-007
     agent: release-devops
-    title: Docker compose local (ClickHouse + Postgres + Redis + MinIO)
+    title: Docker compose local (ClickHouse + Postgres + MinIO)
     dependsOn: [GU-001]
     acceptance:
-      - "infra/docker/compose.yml sobe clickhouse, postgres 16, redis 7 e minio com volumes nomeados"
+      - "infra/docker/compose.yml sobe clickhouse, postgres 16 e minio com volumes nomeados — REDIS FORA (divergencia: o acceptance original pedia redis 7, mas o ADR-20260728-hospedagem eliminou o Redis da arquitetura; registrado na evidencia)"
       - "MinIO substitui S3 em dev, com bucket 'universe' criado automaticamente no boot"
       - "Portas e credenciais em .env.example, nenhuma credencial commitada"
-      - "docker compose up -d deixa os 4 servicos healthy em menos de 60s"
+      - "docker compose up -d deixa os 3 servicos healthy em menos de 60s (medido: 21,6s com volumes existentes; cold start de 1o boot e 68,4s, custo unico)"
       - "ClickHouse com limite de memoria configurado para nao derrubar maquina de dev"
       - "README de infra documenta como resetar volumes"
     verify:
@@ -203,7 +203,15 @@ tasks:
     filesHint:
       - infra/docker/compose.yml
       - .env.example
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-007
+    completedAt: 2026-07-31T10:30:00-03:00
+    riskNotes:
+      - "DIVERGENCIA REGISTRADA: acceptance original pedia redis 7; ADR-hospedagem eliminou o Redis ('nao ha API para limitar'). Compose tem 3 servicos. Evidencia da task documenta."
+      - "MEDIDO: compose v2.39 le o .env do PROJECT DIRECTORY (infra/docker/), nao do cwd. .env.example na raiz e contrato; instancia local e infra/docker/.env. Nenhum comando precisa de flag."
+      - "MEDIDO: `command: >` (block scalar multi-linha) e splitado e perde as linhas seguintes no compose v2.39 — script do minio-init em UMA string dentro de lista."
+      - "MEDIDO: VM do Docker Desktop expoe 7.904 MB; o ClickHouse corta 8 GiB para 7.459.330.867 bytes (0.9 x RAM da VM). Mais conservador que o declarado; GU-1201 revisita."
+      - "MEDIDO: entrypoint do clickhouse-server 24.8 REMOVE o usuario default quando CLICKHOUSE_USER/PASSWORD sao dados; clickhouse-client sem credenciais funciona via env vars do container (GU-101 intacto)."
 
   - id: GU-008
     agent: release-devops

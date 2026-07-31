@@ -1,0 +1,124 @@
+# ============================================================================
+# GitHub Universe — stack de BUILD LOCAL (dev)
+#
+# ADR-20260728-hospedagem: ClickHouse, Postgres e MinIO sao ferramentas de
+# build local (maquina do owner). NAO existe servidor de aplicacao — nada
+# aqui e publicado; a entrega e Cloudflare R2 + Pages.
+#
+# DIVERGENCIA REGISTRADA (GU-007): o acceptance original pedia "redis 7",
+# mas o ADR-hospedagem eliminou o Redis da arquitetura ("Redis | cache e
+# rate limit | eliminado — nao ha API para limitar"). O compose tem 3
+# servicos de dados, nao 4.
+#
+# Uso (da raiz do repo):
+#   Copy-Item .env.example infra/docker/.env   # opcional — defaults embutidos
+#   docker compose -f infra/docker/compose.yml up -d
+#   docker compose -f infra/docker/compose.yml ps
+#   docker compose -f infra/docker/compose.yml down -v   # APAGA dados locais
+#
+# O compose le o .env do PROJECT DIRECTORY (infra/docker/), medido com o
+# compose v2.39: .env na raiz do repo NAO e visto. O contrato de variaveis
+# e .env.example (raiz); a instancia local e infra/docker/.env (gitignored).
+#
+# Portas no host: clickhouse HTTP 8123, clickhouse native 9100 (-> 9000
+# interno), postgres 5432, minio API 9000 + console 9001. O conflito 9000
+# (native do ClickHouse vs API do MinIO) foi resolvido movendo o native do
+# ClickHouse para 9100 no HOST; dentro da rede compose o servico
+# `clickhouse` continua respondendo em 9000. MinIO manteve o padrao S3
+# (9000) porque GU-827 testa integracao contra ele sem mudanca de codigo.
+# ============================================================================
+name: universe
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-24.8}
+    container_name: universe-clickhouse
+    ports:
+      - "${CLICKHOUSE_HTTP_PORT:-8123}:8123"            # HTTP (interface, drivers)
+      - "${CLICKHOUSE_NATIVE_HOST_PORT:-9100}:9000"     # native: 9100 no host, 9000 na rede
+    environment:
+      # Cria o usuario dev (CLICKHOUSE_USER/CLICKHOUSE_PASSWORD) no boot. O
+      # entrypoint da imagem REMOVE o usuario default (medido: users.d/
+      # default-user.xml com <default remove="remove">). O clickhouse-client
+      # sem credenciais dentro do container usa essas env vars — por isso o
+      # healthcheck e o comando do GU-101 funcionam sem flags.
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clickhouse}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clickhouse}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      # Limite de memoria ~8 GB (15,9 GB na maquina): arquivo proprio de
+      # override, GU-1201 revisita o mesmo limite.
+      - ./clickhouse/config.d/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    container_name: universe-postgres
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-universe}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    container_name: universe-minio
+    command: server /data --console-address ":9001"
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"       # API S3 (padrao — GU-827 integra sem mudanca)
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"   # console web
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  # Cria o bucket 'universe' no boot. Roda uma vez e sai 0; so volta a rodar
+  # quando o container for recriado (compose up --force-recreate minio-init)
+  # ou o volume minio-data for apagado (down -v) — o bucket e recriado no
+  # proximo boot. Idempotente: mc mb --ignore-existing.
+  minio-init:
+    image: minio/mc:latest
+    container_name: universe-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    # ATENCAO (medido no compose v2.39): `command: >` (block scalar multi-linha)
+    # e splitado em palavras e DESCARTa as linhas seguintes. O script completo
+    # precisa ser UMA string dentro de lista — forma testada e preservada.
+    command:
+      - "mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-minioadmin} ${MINIO_ROOT_PASSWORD:-minioadmin} && mc mb --ignore-existing local/${MINIO_BUCKET:-universe} && mc ls local"
+    restart: "no"
+
+volumes:
+  clickhouse-data:
+  postgres-data:
+  minio-data:
