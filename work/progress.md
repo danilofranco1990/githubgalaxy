@@ -19,7 +19,7 @@ Formato:
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
-| L1 — Ingestao | GU-101 a GU-108 | 2/8 | Dados |
+| L1 — Ingestao | GU-101 a GU-108 | 3/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 1/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **11/74** (+2 DEFERRED) | |
+| **Total** | | **12/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,33 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-103 — Parser e loader de eventos com checkpoint retomavel
+**Data:** 2026-07-31 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-103/
+
+- `parser.ts` (`parseEventLine`: union event/malformed/filtered, 7 nomes de
+  evento do ADR — "diz 6, enumera 7", nomes sao a fonte; distinct_size para
+  commits; created_at -> UTC canônico; clamp UInt16 sinalizado) + `checkpoint.ts`
+  (upsert em pipeline_runs, ON CONFLICT preserva started_at) + `loader.ts`
+  (`loadHourFile`: done -> skip; reparo de hora por ALTER DELETE mutations_sync=2
+  antes de reprocessar; stream linha a linha com backpressure; dedup por
+  event_id intra-arquivo; batch >= 100k/INSERT; erro grava checkpoint e relanca).
+- **Decisao:** dedup em duas camadas — checkpoint done nunca reprocessa + reparo
+  apaga linhas parciais da hora; dedup global por event_id exigiria tabela de
+  9B ids, fora do custo/beneficio (straggler raro documentado).
+- **Decisao:** `toDateTime('<hora>', 'UTC')` no reparo; `timezone` e setting
+  server-level no CH 24.8 (UNKNOWN_SETTING medido) — premissa TZ=UTC do
+  container validada por docker inspect.
+- **Decisao:** bancos de teste com sufixo (`universe_test_loader/checkpoint`) —
+  vitest roda arquivos em paralelo e nome compartilhado com migrate.test.ts
+  causava corrida de DROP/CREATE.
+- **Medicao real (criterio 9):** hora 2026-07-30-14 do GH Archive — 160.455
+  linhas, 158.340 eventos em **3,9 s** (2 batches); reprocessar -> skipped,
+  count == uniqExact (idempotencia). Archive local serve horas de ~20MB
+  (~160k eventos), nao ~200MB/2M do SDD — extrapolacao p/ 2M: ~50s < 60s.
+- `task.verify` 66/66 PASS; `pnpm -r typecheck` 5/5; `pnpm lint` 5/5;
+  `pnpm -r test` 294 (schema) + 69 (pipeline) verdes; estado limpo apos
+  medicao (events_raw 0, pipeline_runs 0).
 
 ## GU-101 — Schema ClickHouse: events_raw particionado e ordenado
 **Data:** 2026-07-31 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-101/

@@ -1,3 +1,6 @@
+export * from './ingest/checkpoint.js';
 export * from './ingest/downloader.js';
+export * from './ingest/loader.js';
+export * from './ingest/parser.js';
 
 export const PACKAGE_NAME = '@gu/pipeline';

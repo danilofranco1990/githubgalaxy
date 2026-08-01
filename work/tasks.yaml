@@ -307,10 +307,13 @@ tasks:
     filesHint:
       - packages/pipeline/src/ingest/loader.ts
       - packages/pipeline/src/ingest/checkpoint.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-103
+    completedAt: 2026-07-31T21:14:33-03:00
     riskNotes:
       - "R-02: sem checkpoint, uma falha na hora 90.000 de 130.000 perde dias de trabalho"
       - "distinct_size vs size: usar size infla merges e pushes duplicados entre branches"
+      - "Confirmado na execucao: dedup e em duas camadas (checkpoint done + reparo de hora); o archive local serve horas de ~20MB (~160k eventos), nao ~200MB/2M do SDD — medicao real em GU-103"
 
   - id: GU-104
     agent: data-engineer

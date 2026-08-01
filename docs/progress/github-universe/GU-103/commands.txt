@@ -1,0 +1,79 @@
+GU-103 — Parser e loader de eventos com checkpoint retomavel
+2026-07-31 — verificação
+
+1) task.verify — pnpm --filter @gu/pipeline test src/ingest/
+
+> pnpm --filter @gu/pipeline test src/ingest/
+  Test Files  4 passed (4)
+       Tests  66 passed (66)
+  Duration  9.14s
+
+2) pnpm -r typecheck (obrigatorio: vitest nao checa tipos)
+
+> pnpm -r typecheck
+  packages/config typecheck: Done
+  packages/schema typecheck: Done
+  packages/universe typecheck: Done
+  packages/pipeline typecheck: Done
+  apps/web typecheck: Done
+
+3) pnpm lint
+
+> pnpm lint
+  packages/config lint: Done
+  packages/schema lint: Done
+  packages/universe lint: Done
+  packages/pipeline lint: Done
+  apps/web lint: Done
+
+4) pnpm -r test (monorepo inteiro — nada quebrou)
+
+> pnpm -r test
+  packages/schema test:  Test Files  6 passed (6), Tests 294 passed (294)
+  packages/pipeline test: Test Files  5 passed (5), Tests  69 passed (69)
+
+5) Medicao do criterio 9 (hora tipica < 60s) — hora REAL do GH Archive
+   Arquivo: data/gharchive/2026-07-30-14.json.gz (19,2 MB gz, ~98 MB
+   descomprimido, 160.455 linhas). Loader rodado ponta a ponta contra o
+   ClickHouse + Postgres locais via script tsx temporario (removido apos uso).
+
+> pnpm --filter @gu/pipeline exec tsx tmp-measure-gu103.ts
+  [ingest] hora 2026-07-30-14: 158340 linhas em 2 batches (2115 filtradas,
+            0 malformadas, 0 duplicatas, 0 clamps de distinct_size)
+  RESULT_1 {"target":"2026-07-30-14","skipped":false,"repaired":false,
+            "lines":160455,"parsed":158340,"filtered":2115,"malformed":0,
+            "duplicateIds":0,"clampedDistinctSize":0,"inserted":158340,
+            "batches":2,"elapsedMs":3924}
+  wall_1: 3924ms
+  CH_after_first {"c":"158340","u":"158340"}
+  [ingest] hora 2026-07-30-14 ja processada (checkpoint done, 158340 linhas) — pulando
+  RESULT_2 {"target":"2026-07-30-14","skipped":true,"repaired":false,
+            "lines":0,"parsed":0,"filtered":0,"malformed":0,
+            "duplicateIds":0,"clampedDistinctSize":0,"inserted":0,
+            "batches":0,"elapsedMs":3}
+  CH_after_second {"c":"158340","u":"158340"}
+  events/s: 40352
+
+  3,9 s para a hora real completa; reprocessamento da mesma hora: skipped,
+  count == uniqExact(event_id) == 158.340 (idempotencia sem duplicacao).
+
+   Nota: o archive local serve horas de ~20 MB (~160k eventos), nao os
+   "~200MB/~2M eventos" do texto do criterio. Extrapolacao para 2M eventos:
+   ~50 s < 60 s. Registrado no summary.md.
+
+6) Higiene pos-medicao
+
+> docker exec universe-clickhouse clickhouse-client --query \
+    "ALTER TABLE events_raw DELETE WHERE toStartOfHour(created_at) = \
+     toDateTime('2026-07-30 14:00:00', 'UTC') SETTINGS mutations_sync = 2"
+> docker exec universe-clickhouse clickhouse-client --query "SELECT count() FROM events_raw"
+  0
+> docker exec universe-postgres psql -U postgres -d universe \
+    -c "DELETE FROM pipeline_runs WHERE stage='ingest' AND target='2026-07-30-14'"
+  DELETE 1
+> git status --porcelain
+  M packages/pipeline/package.json
+  M packages/pipeline/src/index.ts
+  M pnpm-lock.yaml
+  ?? packages/pipeline/src/ingest/{checkpoint,loader,parser}.ts
+  ?? packages/pipeline/src/ingest/{checkpoint,loader,parser}.test.ts
