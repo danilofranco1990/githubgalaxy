@@ -379,7 +379,9 @@ tasks:
     filesHint:
       - infra/clickhouse/mv_dev_language_monthly.sql
       - infra/clickhouse/mv_repo_stars.sql
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-106
+    completedAt: 2026-08-01 01:10:00-03:00
 
   - id: GU-107
     agent: data-engineer

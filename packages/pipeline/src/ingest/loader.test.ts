@@ -350,6 +350,27 @@ describe.skipIf(!localServicesAvailable)('loadHourFile — integracao ClickHouse
   let ch: ClickHouseClient;
   let tempDir = '';
 
+  // GU-105/106: este teste roda no ClickHouse DEFAULT (createClient sem
+  // database) e os inserts disparam as MVs derivadas de events_raw. O DELETE
+  // leve nao propaga para elas (medido no 24.8) — sem limpar as MVs, cada run
+  // acumula grupos orfaos no dev. Rodar ANTES do cleanup de events_raw (o
+  // subselect precisa ver os dados). Uma MV por dimensao de chave: commits/
+  // language por actor_id, stars por repo_id.
+  const CLEANUP_MV_SQL: string[] = [
+    `ALTER TABLE mv_dev_commits_monthly DELETE WHERE ` +
+      `actor_id IN (SELECT DISTINCT actor_id FROM events_raw WHERE ` +
+      `toStartOfHour(created_at) = toDateTime('${TEST_HOUR_SQL}', 'UTC')) ` +
+      `SETTINGS mutations_sync = 2`,
+    `ALTER TABLE mv_dev_language_monthly DELETE WHERE ` +
+      `actor_id IN (SELECT DISTINCT actor_id FROM events_raw WHERE ` +
+      `toStartOfHour(created_at) = toDateTime('${TEST_HOUR_SQL}', 'UTC')) ` +
+      `SETTINGS mutations_sync = 2`,
+    `ALTER TABLE mv_repo_stars DELETE WHERE ` +
+      `repo_id IN (SELECT DISTINCT repo_id FROM events_raw WHERE ` +
+      `toStartOfHour(created_at) = toDateTime('${TEST_HOUR_SQL}', 'UTC')) ` +
+      `SETTINGS mutations_sync = 2`,
+  ];
+
   beforeAll(async () => {
     // Sem clickhouse_settings.timezone: a setting `timezone` e server-level no
     // ClickHouse (nao aceita SET/sessao). O container do compose roda TZ=UTC —
@@ -362,13 +383,22 @@ describe.skipIf(!localServicesAvailable)('loadHourFile — integracao ClickHouse
     await runMigrations(pool, defaultMigrationsDir(import.meta.url));
     tempDir = await mkdtemp(join(tmpdir(), 'gu-103-int-'));
     // Higiene: garante que a hora do teste comeca vazia (GU-101 deixou aviso
-    // para nunca deixar lixo na tabela).
+    // para nunca deixar lixo na tabela). MVs primeiro — este teste roda no
+    // ClickHouse DEFAULT e seus inserts disparam as MVs derivadas de
+    // events_raw (GU-105/106); o DELETE leve nao propaga para elas, entao sem
+    // esse cleanup cada run acumula grupos orfaos no dev (medido: 6 linhas).
+    for (const sql of CLEANUP_MV_SQL) {
+      await ch.command({ query: sql });
+    }
     await ch.command({
       query: `ALTER TABLE events_raw DELETE WHERE toStartOfHour(created_at) = toDateTime('${TEST_HOUR_SQL}', 'UTC') SETTINGS mutations_sync = 2`,
     });
   }, LONG_TIMEOUT_MS);
 
   afterAll(async () => {
+    for (const sql of CLEANUP_MV_SQL) {
+      await ch.command({ query: sql });
+    }
     await ch.command({
       query: `ALTER TABLE events_raw DELETE WHERE toStartOfHour(created_at) = toDateTime('${TEST_HOUR_SQL}', 'UTC') SETTINGS mutations_sync = 2`,
     });

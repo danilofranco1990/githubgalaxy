@@ -19,7 +19,7 @@ Formato:
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
-| L1 — Ingestao | GU-101 a GU-108 | 5/8 | Dados |
+| L1 — Ingestao | GU-101 a GU-108 | 6/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 1/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **14/74** (+2 DEFERRED) | |
+| **Total** | | **15/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,32 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-106 — Materialized views mv_dev_language_monthly e mv_repo_stars
+**Data:** 2026-08-01 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-106/
+
+- 2 DDLs novos: `mv_repo_stars` (stars/forks por repo_id, SummingMergeTree
+  ORDER BY (repo_id), countIf por event_type) e `mv_dev_language_monthly`
+  (commits por (actor_id, repo_id, month), ORDER BY literal do criterio #4).
+  Chaveada por repo_id e nao por language porque a linguagem nao e conhecida
+  na ingestao (ADR-atribuicao-de-linguagem) — resolucao em L4 via join com
+  repo_languages; devs nao resolvidos caem em 'unknown', nunca em linguagem
+  adivinhada. Nota honesta: WatchEvent de unstar (payload.action) nao e
+  filtrável no schema atual — superestimativa local documentada.
+- **Compensacao estendida para as 3 MVs** (mesma funcao, mesma assinatura; o
+  loader nao mudou): `REPAIRABLE_MVS` + `existingMvs` via system.tables +
+  `distinctKeyInHour` por actor/repo; resultado evoluiu para `groupsByMv` +
+  `mvsFound`. Stars compensa por repo INTEIRO (MV sem dimensao de mes).
+- **Bug pego pelo teste de integracao:** o re-INSERT nao replicava o WHERE de
+  event_type da MV — actor com so WatchEvents ganhava linha fantasma
+  commits=0. Corrigido: os 3 re-INSERTs espelham o filtro da definicao.
+- **Residuo de GU-105 corrigido no loader.test.ts** (roda no CH DEFAULT,
+  limpava so events_raw — medido: 6 orfaos de atores 9B envoltos em UInt32):
+  CLEANUP_MV_SQL das 3 MVs antes do cleanup de events_raw. Orchestrator
+  ganhou a mesma lista (1 MV por dimensao de chave). Dev limpo 0/0/0/0.
+- `task.verify` 17/17 PASS (9 -> 17 testes: 8 unit + 9 integracao, banco
+  proprio, DDLs lidos do repo); `pnpm -r typecheck` 5/5; `pnpm lint` 5/5;
+  `pnpm -r test` 401 verdes (schema 294 + pipeline 107).
 
 ## GU-105 — Materialized view mv_dev_commits_monthly
 **Data:** 2026-08-01 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-105/

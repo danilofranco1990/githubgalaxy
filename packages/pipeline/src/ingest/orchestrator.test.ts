@@ -711,16 +711,28 @@ describe.skipIf(!localServicesAvailable)('ingestWindow — integracao ClickHouse
     `toStartOfHour(created_at) <= toDateTime('2015-01-02 02:00:00', 'UTC') ` +
     `SETTINGS mutations_sync = 2`;
 
-  // GU-105: a mv_dev_commits_monthly (default DB) nao enxerga DELETE leve —
-  // os inserts do teste dispararam a MV e o CLEANUP_SQL so limpa events_raw.
-  // Sem isso, cada run acumula grupos orfaos na MV do dev. Rodar ANTES do
-  // CLEANUP_SQL (o SELECT precisa ver os dados que vao ser apagados).
-  const CLEANUP_MV_SQL =
+  // GU-105/106: as MVs (default DB) nao enxergam DELETE leve — os inserts do
+  // teste disparam as MVs e o CLEANUP_SQL so limpa events_raw. Sem isso, cada
+  // run acumula grupos orfaos nas MVs do dev. Rodar ANTES do CLEANUP_SQL (o
+  // SELECT precisa ver os dados que vao ser apagados). Uma MV por dimensao de
+  // chave: commits/language por actor_id, stars por repo_id.
+  const CLEANUP_MV_SQL: string[] = [
     `ALTER TABLE mv_dev_commits_monthly DELETE WHERE ` +
-    `actor_id IN (SELECT DISTINCT actor_id FROM events_raw WHERE ` +
-    `toStartOfHour(created_at) >= toDateTime('2015-01-01 00:00:00', 'UTC') AND ` +
-    `toStartOfHour(created_at) <= toDateTime('2015-01-02 02:00:00', 'UTC')) ` +
-    `SETTINGS mutations_sync = 2`;
+      `actor_id IN (SELECT DISTINCT actor_id FROM events_raw WHERE ` +
+      `toStartOfHour(created_at) >= toDateTime('2015-01-01 00:00:00', 'UTC') AND ` +
+      `toStartOfHour(created_at) <= toDateTime('2015-01-02 02:00:00', 'UTC')) ` +
+      `SETTINGS mutations_sync = 2`,
+    `ALTER TABLE mv_dev_language_monthly DELETE WHERE ` +
+      `actor_id IN (SELECT DISTINCT actor_id FROM events_raw WHERE ` +
+      `toStartOfHour(created_at) >= toDateTime('2015-01-01 00:00:00', 'UTC') AND ` +
+      `toStartOfHour(created_at) <= toDateTime('2015-01-02 02:00:00', 'UTC')) ` +
+      `SETTINGS mutations_sync = 2`,
+    `ALTER TABLE mv_repo_stars DELETE WHERE ` +
+      `repo_id IN (SELECT DISTINCT repo_id FROM events_raw WHERE ` +
+      `toStartOfHour(created_at) >= toDateTime('2015-01-01 00:00:00', 'UTC') AND ` +
+      `toStartOfHour(created_at) <= toDateTime('2015-01-02 02:00:00', 'UTC')) ` +
+      `SETTINGS mutations_sync = 2`,
+  ];
 
   async function countInClickHouse(fromSql: string, toSql: string): Promise<number> {
     const result = await ch.query({
@@ -742,14 +754,18 @@ describe.skipIf(!localServicesAvailable)('ingestWindow — integracao ClickHouse
     pool = new Pool({ ...pgConfigFromEnv(), database: TEST_DATABASE, max: 5 });
     await runMigrations(pool, defaultMigrationsDir(import.meta.url));
     tempDir = await mkdtemp(join(tmpdir(), 'gu-104-int-'));
-    // Higiene: garante que as horas do teste comecam vazias (MV primeiro —
+    // Higiene: garante que as horas do teste comecam vazias (MVs primeiro —
     // o CLEANUP_MV_SQL ve os dados antes do CLEANUP_SQL apagar events_raw).
-    await ch.command({ query: CLEANUP_MV_SQL });
+    for (const sql of CLEANUP_MV_SQL) {
+      await ch.command({ query: sql });
+    }
     await ch.command({ query: CLEANUP_SQL });
   }, LONG_TIMEOUT_MS);
 
   afterAll(async () => {
-    await ch.command({ query: CLEANUP_MV_SQL });
+    for (const sql of CLEANUP_MV_SQL) {
+      await ch.command({ query: sql });
+    }
     await ch.command({ query: CLEANUP_SQL });
     await ch.close();
     await pool.end();

@@ -1,0 +1,144 @@
+# GU-106 — Comandos de verificacao (2026-08-01, data-engineer)
+
+Todos os comandos rodaram na raiz do monorepo, Windows PowerShell 5.1.
+Bancos locais: ClickHouse 24.8.14.39 (docker universe-clickhouse),
+Postgres localhost:5432 db `universe` (docker universe-postgres).
+
+## 1. Preflight
+
+```bash
+Test-Path pnpm-workspace.yaml  # True
+Test-Path work/tasks.yaml      # True
+git status --porcelain         # (vazio)
+python -c "..."                # backlog OK - 76 tasks
+```
+
+## 2. Implementacao
+
+```bash
+# 2 DDLs novos (deliverables da task)
+infra/clickhouse/mv_dev_language_monthly.sql
+infra/clickhouse/mv_repo_stars.sql
+
+# Compensacao das 3 MVs (REPAIRABLE_MVS) + testes 9 -> 17
+packages/pipeline/src/aggregate/mv.ts
+packages/pipeline/src/aggregate/mv.test.ts
+
+# Cleanup de MVs em testes que rodam no ClickHouse DEFAULT (residuo medido)
+packages/pipeline/src/ingest/loader.ts           # comentarios apenas
+packages/pipeline/src/ingest/loader.test.ts      # CLEANUP_MV_SQL (3 MVs)
+packages/pipeline/src/ingest/orchestrator.test.ts # CLEANUP_MV_SQL (3 MVs)
+```
+
+## 3. task.verify
+
+```bash
+pnpm --filter @gu/pipeline typecheck
+# tsc --noEmit — sem saida, exit 0
+
+pnpm --filter @gu/pipeline test src/aggregate/mv.test.ts
+#  Test Files  1 passed (1)
+#       Tests  17 passed (17)   (8 unit + 9 integracao reais)
+#   Duration  7.37s
+```
+
+## 4. DDLs aplicados no dev + idempotencia
+
+```bash
+docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --queries-file infra/clickhouse/mv_dev_language_monthly.sql
+docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --queries-file infra/clickhouse/mv_repo_stars.sql
+docker exec universe-clickhouse clickhouse-client --query "SELECT name, engine FROM system.tables WHERE database='default' AND name LIKE 'mv%'"
+# mv_dev_commits_monthly  MaterializedView
+# mv_dev_language_monthly MaterializedView
+# mv_repo_stars           MaterializedView
+
+# 2a aplicacao (idempotencia)
+docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --queries-file infra/clickhouse/mv_dev_language_monthly.sql; ...
+# IDEMPOTENTE OK (2a aplicacao exit 0)
+
+docker exec universe-clickhouse clickhouse-client --query "SHOW CREATE TABLE default.mv_repo_stars"
+# ENGINE = SummingMergeTree, ORDER BY (repo_id), colunas repo_id/stars/forks
+
+docker exec universe-clickhouse clickhouse-client --query "SHOW CREATE TABLE default.mv_dev_language_monthly"
+# ENGINE = SummingMergeTree, ORDER BY (actor_id, repo_id, month)
+```
+
+## 5. Residuo medido e corrigido (mesma classe de defeito do GU-105)
+
+Antes do fix, a suite completa deixava orfaos no dev — o loader.test.ts roda
+no ClickHouse DEFAULT e limpava so events_raw:
+
+```bash
+docker exec universe-clickhouse clickhouse-client --query "SELECT (SELECT count() FROM default.events_raw) AS e, (SELECT count() FROM default.mv_dev_commits_monthly) AS c, (SELECT count() FROM default.mv_dev_language_monthly) AS l, (SELECT count() FROM default.mv_repo_stars) AS s"
+# 0  6  0  0   <- 6 grupos orfaos (atores 9000000000+ envoltos em UInt32,
+#                 hora 2026-07-30-14 do loader.test.ts)
+docker exec universe-clickhouse clickhouse-client --query "SELECT actor_id, month, sum(commits) FROM default.mv_dev_commits_monthly GROUP BY actor_id, month"
+# 410065408 202607 1 ... (6 linhas; 410065408 = 9000000000 mod 2^32)
+
+# Limpeza do residuo + fix definitivo no cleanup dos testes
+docker exec universe-clickhouse clickhouse-client --query "ALTER TABLE default.mv_dev_commits_monthly DELETE WHERE month = 202607 SETTINGS mutations_sync = 2"
+# (residuo zero)
+
+pnpm --filter @gu/pipeline test src/ingest/loader.test.ts
+#  7 passed (7) — com CLEANUP_MV_SQL (3 MVs) no beforeAll/afterAll
+
+pnpm --filter @gu/pipeline test src/ingest/orchestrator.test.ts
+# 21 passed (21) — CLEANUP_MV_SQL virou lista de 3 comandos
+
+docker exec universe-clickhouse clickhouse-client --query "SELECT (SELECT count() FROM default.events_raw) AS e, (SELECT count() FROM default.mv_dev_commits_monthly) AS c, (SELECT count() FROM default.mv_dev_language_monthly) AS l, (SELECT count() FROM default.mv_repo_stars) AS s"
+# 0  0  0  0  <- dev limpo apos os fixes
+```
+
+## 6. Bug de compensacao pego pelo teste (linha fantasma commits=0)
+
+Primeira rodada dos testes novos: o re-INSERT da compensacao nao filtrava
+event_type — um actor com so WatchEvents na hora reparada ganhava
+(actor, month, commits=0) na MV de commits, e MV != oraculo:
+
+```bash
+# diff visivel no assert "groups == oracle": ator 301 (so WatchEvent)
+#   Expected: ... sem linha 301
+#   Received: ... 301/202605 commits=0 login=watcher1
+```
+
+Corrigido: os 3 re-INSERTs espelham o WHERE de evento da MV de origem
+(`event_type = 'PushEvent'`; `IN ('WatchEvent','ForkEvent')`). Assercao
+adicionada nos testes unit (insertSql contem o filtro). Suite 17/17 apos.
+
+## 7. Verificacao monorepo (nunca --filter sozinho)
+
+```bash
+pnpm -r typecheck
+# 5/5 pacotes — sem erros, exit 0
+
+pnpm -r test
+# packages/schema: 6 files, 294 passed
+# packages/pipeline: 7 files, 107 passed
+# exit 0  (401 testes verdes — 393 pre-existentes + 8 do GU-106)
+
+pnpm lint
+# 5/5 pacotes — sem erros, exit 0
+```
+
+## 8. Estado final dos bancos dev
+
+```bash
+docker exec universe-clickhouse clickhouse-client --query "SELECT (SELECT count() FROM default.events_raw) AS e, (SELECT count() FROM default.mv_dev_commits_monthly) AS c, (SELECT count() FROM default.mv_dev_language_monthly) AS l, (SELECT count() FROM default.mv_repo_stars) AS s"
+# 0  0  0  0
+docker exec universe-postgres psql -U postgres -d universe -t -c "SELECT count(*) FROM pipeline_runs"
+# 0
+```
+
+## 9. Estado do git
+
+```bash
+git status --short
+#  M packages/pipeline/src/aggregate/mv.test.ts
+#  M packages/pipeline/src/aggregate/mv.ts
+#  M packages/pipeline/src/ingest/loader.test.ts
+#  M packages/pipeline/src/ingest/loader.ts
+#  M packages/pipeline/src/ingest/orchestrator.test.ts
+#  ?? infra/clickhouse/mv_dev_language_monthly.sql
+#  ?? infra/clickhouse/mv_repo_stars.sql
+#  (work/tasks.yaml e work/progress.md atualizados no passo 8/9 do workflow)
+```
