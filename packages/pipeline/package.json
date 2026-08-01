@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint .",
-    "migrate:up": "tsx src/db/migrate.ts"
+    "migrate:up": "tsx src/db/migrate.ts",
+    "cli": "tsx src/cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1100.0",

@@ -1,0 +1,300 @@
+// CLI de subcomandos do pipeline (GU-104).
+//
+//   pnpm pipeline ingest [--from AAAA-MM-DD] [--to AAAA-MM-DD]
+//                        [--window 24h | 30d | full] [--since-last] [--dry-run]
+//
+// Decisoes:
+// * Subcomando obrigatorio ('ingest'): a CLI cresce (GU-108 adiciona 'stats').
+// * Prioridade da janela: --from/--to > --since-last > --window > GU_ENV.
+//   --from/--to dados ignoram --window e --since-last com warning no log —
+//   nunca erro confuso.
+// * --window full == janela prod (2011-02-12 -> hoje). --window 24h/30d sao
+//   as janelas dev/staging, independente do GU_ENV.
+// * --since-last: from = hora seguinte ao MAIOR target de pipeline_runs
+//   (stage='ingest'); sem checkpoint, cai para a janela do ambiente (warning).
+// * Progresso SEM dependencia: stderr TTY -> barra com \r (percentual, ETA,
+//   eventos/s); stderr nao-TTY (CI/redirect) -> linha por hora. Nenhuma
+//   biblioteca de terminal.
+// * Exit codes: 0 = sucesso (inclui lock em uso e dry-run — sao resultados
+//   esperados); 1 = erro fatal (config invalida, conexao falha).
+// * O orquestrador processa horas SEQUENCIALMENTE; o GhArchiveDownloader e
+//   construido com concurrency 1 por clareza — downloadMany nao e usado neste
+//   caminho, cada hora baixa em uma chamada download().
+
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createClient } from '@clickhouse/client';
+import { Pool } from 'pg';
+import { pgConfigFromEnv } from './db/migrate.js';
+import { GhArchiveDownloader } from './ingest/downloader.js';
+import { clickhouseConfigFromEnv } from './ingest/loader.js';
+import {
+  GH_ARCHIVE_START,
+  formatEtaMs,
+  ingestWindow,
+  ingestWindowFromEnv,
+  lastIngestTarget,
+  truncateHourUtc,
+  type ProgressUpdate,
+} from './ingest/orchestrator.js';
+
+export type WindowSpec = '24h' | '30d' | 'full';
+
+export interface ParsedIngestArgs {
+  from?: string;
+  to?: string;
+  window?: WindowSpec;
+  sinceLast: boolean;
+  dryRun: boolean;
+}
+
+/**
+ * Parse puro dos argumentos da CLI (unit-testavel sem spawn).
+ *
+ * Datas invalidas, --window desconhecido, argumento desconhecido, valor
+ * faltando e subcomando ausente -> RangeError com mensagem (exit 1 no main).
+ */
+export function parseIngestArgs(argv: readonly string[]): ParsedIngestArgs {
+  const subcommand = argv[0];
+  if (subcommand !== 'ingest') {
+    throw new RangeError(
+      `subcomando desconhecido: ${JSON.stringify(subcommand)} (esperado 'ingest')`,
+    );
+  }
+  const args: ParsedIngestArgs = { sinceLast: false, dryRun: false };
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--from': {
+        if (value === undefined) {
+          throw new RangeError('--from exige um valor (AAAA-MM-DD)');
+        }
+        validateDateArg('--from', value);
+        args.from = value;
+        i += 1;
+        break;
+      }
+      case '--to': {
+        if (value === undefined) {
+          throw new RangeError('--to exige um valor (AAAA-MM-DD)');
+        }
+        validateDateArg('--to', value);
+        args.to = value;
+        i += 1;
+        break;
+      }
+      case '--window': {
+        if (value === undefined) {
+          throw new RangeError('--window exige um valor (24h | 30d | full)');
+        }
+        if (value !== '24h' && value !== '30d' && value !== 'full') {
+          throw new RangeError(`--window invalido: ${JSON.stringify(value)} (esperado 24h | 30d | full)`);
+        }
+        args.window = value;
+        i += 1;
+        break;
+      }
+      case '--since-last':
+        args.sinceLast = true;
+        break;
+      case '--dry-run':
+        args.dryRun = true;
+        break;
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+function validateDateArg(flag: string, value: string): void {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new RangeError(`${flag} deve ser AAAA-MM-DD, recebido: ${JSON.stringify(value)}`);
+  }
+  const parts = value.split('-').map((part) => Number(part));
+  const year = parts[0] ?? 0;
+  const month = parts[1] ?? 0;
+  const day = parts[2] ?? 0;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new RangeError(`${flag} nao e uma data valida: ${JSON.stringify(value)}`);
+  }
+}
+
+/** 'AAAA-MM-DD' -> meia-noite UTC. O valor ja foi validado em parseIngestArgs. */
+function parseDateArg(value: string): Date {
+  const parts = value.split('-').map((part) => Number(part));
+  return new Date(Date.UTC(parts[0] ?? 0, (parts[1] ?? 0) - 1, parts[2] ?? 0));
+}
+
+/** 'YYYY-MM-DD-HH' (target de checkpoint) -> Date UTC da hora. */
+function parseHourTarget(target: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})$/.exec(target);
+  if (match === null) {
+    throw new RangeError(`target invalido em pipeline_runs: ${JSON.stringify(target)}`);
+  }
+  const [, year, month, day, hour] = match;
+  return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour)));
+}
+
+/**
+ * Resolve from/to com a prioridade documentada no cabecalho. `pool` so e
+ * usado pelo --since-last (consulta ao pipeline_runs).
+ */
+async function resolveWindow(
+  args: ParsedIngestArgs,
+  pool: Pool,
+): Promise<{ from: Date; to: Date; source: string }> {
+  const now = truncateHourUtc(new Date());
+  const envWindow = ingestWindowFromEnv();
+
+  if (args.from !== undefined || args.to !== undefined) {
+    if (args.window !== undefined) {
+      console.warn(`[ingest] aviso: --window ${args.window} ignorado porque --from/--to foram fornecidos`);
+    }
+    if (args.sinceLast) {
+      console.warn('[ingest] aviso: --since-last ignorado porque --from/--to foram fornecidos');
+    }
+    const from = args.from !== undefined ? parseDateArg(args.from) : envWindow.from;
+    const to = args.to !== undefined ? parseDateArg(args.to) : now;
+    return { from, to, source: '--from/--to' };
+  }
+
+  if (args.sinceLast) {
+    const last = await lastIngestTarget(pool);
+    if (last === null) {
+      const env = process.env.GU_ENV ?? 'dev';
+      console.warn(
+        `[ingest] aviso: --since-last sem checkpoint anterior (pipeline_runs vazio) — ` +
+          `caindo para a janela do ambiente (GU_ENV=${env})`,
+      );
+      return { ...envWindow, source: `GU_ENV=${env} (sem checkpoint anterior)` };
+    }
+    // Hora seguinte ao ultimo checkpoint: processa so o que falta.
+    const from = new Date(parseHourTarget(last).getTime() + 3600_000);
+    return { from, to: now, source: `incremental desde ${last}` };
+  }
+
+  if (args.window !== undefined) {
+    switch (args.window) {
+      case '24h':
+        return { from: new Date(now.getTime() - 24 * 3600_000), to: now, source: '--window 24h' };
+      case '30d':
+        return { from: new Date(now.getTime() - 30 * 24 * 3600_000), to: now, source: '--window 30d' };
+      case 'full':
+        return { from: new Date(GH_ARCHIVE_START.getTime()), to: now, source: '--window full' };
+    }
+  }
+
+  const env = process.env.GU_ENV ?? 'dev';
+  return { ...envWindow, source: `GU_ENV=${env}` };
+}
+
+/**
+ * dataDir default './data/gharchive' resolvido contra a RAIZ do monorepo.
+ *
+ * `pnpm --filter @gu/pipeline cli` roda com cwd = packages/pipeline; sem a
+ * subida ate pnpm-workspace.yaml (o marcador do monorepo), o archive gravaria
+ * dentro do pacote, fora de onde o dev olha. Mesmo padrao do GU-006
+ * (resolveOutDir). INIT_CWD e indefinido no pnpm 10 — o walk pelo filesystem
+ * e a unica forma confiavel.
+ */
+function resolveDataDir(): string {
+  let cursor = process.cwd();
+  for (;;) {
+    if (existsSync(join(cursor, 'pnpm-workspace.yaml'))) {
+      return join(cursor, 'data', 'gharchive');
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) {
+      break;
+    }
+    cursor = parent;
+  }
+  return resolve('data', 'gharchive');
+}
+
+/** Renderiza uma linha de progresso (sem dependencias, sem cores). */
+function formatProgressLine(update: ProgressUpdate): string {
+  const percent = update.totalHours > 0 ? Math.floor((update.doneHours / update.totalHours) * 100) : 100;
+  const rate =
+    update.eventsPerSec >= 1000
+      ? `${(update.eventsPerSec / 1000).toFixed(1)}k`
+      : `${Math.round(update.eventsPerSec)}`;
+  return (
+    `${String(percent).padStart(3)}% | ${update.doneHours}/${update.totalHours} horas | ` +
+    `${rate} evt/s | ETA ${formatEtaMs(update.etaMs)} | ${update.hourTarget} (${update.status})`
+  );
+}
+
+/**
+ * Progresso: barra simples com \r no stderr quando TTY; linha por hora quando
+ * nao-TTY (CI, redirecionamento). Nenhuma biblioteca de terminal.
+ */
+function makeProgressRenderer(log: (message: string) => void): (update: ProgressUpdate) => void {
+  if (process.stderr.isTTY === true) {
+    return (update: ProgressUpdate): void => {
+      process.stderr.write(`\r[ingest] ${formatProgressLine(update)}`);
+    };
+  }
+  return (update: ProgressUpdate): void => {
+    log(`hora ${update.hourTarget}: ${update.status} — ${formatProgressLine(update)}`);
+  };
+}
+
+async function runCli(argv: readonly string[]): Promise<void> {
+  const args = parseIngestArgs(argv);
+  const log = (message: string): void => console.log(`[ingest] ${message}`);
+  const pool = new Pool({ ...pgConfigFromEnv(), max: 4 });
+  const clickhouse = createClient(clickhouseConfigFromEnv());
+  try {
+    const { from, to, source } = await resolveWindow(args, pool);
+    log(`janela resolvida (${source}): ${from.toISOString()}..${to.toISOString()}`);
+    const downloader = new GhArchiveDownloader({
+      // O orquestrador baixa hora a hora (sequencial); concurrency 1 por
+      // clareza — downloadMany nao participa deste caminho.
+      concurrency: 1,
+      log,
+    });
+    const report = await ingestWindow({
+      clickhouse,
+      pool,
+      downloader,
+      from,
+      to,
+      dataDir: resolveDataDir(),
+      dryRun: args.dryRun,
+      log,
+      progress: makeProgressRenderer(log),
+    });
+    if (process.stderr.isTTY === true) {
+      process.stderr.write('\n');
+    }
+    if (report.lockHeldByOther) {
+      console.log('[ingest] saindo: outro run de ingestao esta ativo (exit 0 — resultado esperado)');
+    }
+  } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+const isMain = resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url);
+if (isMain) {
+  void runCli(process.argv.slice(2)).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof RangeError) {
+      // Validacao de argumento: mensagem sem o prefixo de falha de runtime.
+      console.error(`erro: ${message}`);
+    } else {
+      console.error(`erro fatal: ${message}`);
+    }
+    process.exitCode = 1;
+  });
+}

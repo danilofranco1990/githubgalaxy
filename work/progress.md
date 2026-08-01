@@ -19,7 +19,7 @@ Formato:
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
-| L1 — Ingestao | GU-101 a GU-108 | 3/8 | Dados |
+| L1 — Ingestao | GU-101 a GU-108 | 4/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 1/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **12/74** (+2 DEFERRED) | |
+| **Total** | | **13/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,30 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-104 — Orquestrador de ingestao com janela parametrizada por ambiente
+**Data:** 2026-08-01 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-104/
+
+- `orchestrator.ts` (`ingestWindow`): iteracao sequencial por hora UTC com
+  checkpoint `done` -> skip (downloader nem e chamado), lacuna 404 sem
+  checkpoint (re-run re-testa), erro de hora nao derruba o run (~130k horas),
+  relatorio final sempre logado (tambem dry-run e lock em uso). `cli.ts`:
+  `pnpm pipeline ingest [--from/--to | --since-last | --window 24h|30d|full |
+  --dry-run]` — prioridade from/to > since-last > window > GU_ENV, barra de
+  progresso TTY/nao-TTY sem dependencia, exit 0 sucesso / 1 erro fatal.
+- **Decisao (divergencia do acceptance #5):** lock via Redis eliminado pelo
+  ADR-hospedagem — implementado como advisory lock do Postgres
+  (`pg_try_advisory_lock(0x47554e49)`/`pg_advisory_unlock`) numa **conexao
+  dedicada do pool**: advisory lock e por sessao, e via `pool.query` cada query
+  cairia em conexao diferente. Unlock antes do `release()` (devolver ao pool
+  nao encerra sessao).
+- **Decisao:** dry-run sem lock e sem escrita (verify da task roda sem efeitos
+  colaterais); `hoursInRange(from>to)` -> janela vazia, nao erro (incremental
+  legitimo); progresso em dry-run conta horas iteradas (contadores do relatorio
+  nao avancam).
+- 21 testes novos (12 unit com fakes + 2 integracao reais no CH/Postgres locais
+  — idempotencia, lock concorrente, lacuna sem checkpoint + 6 parse CLI + 1
+  helper); `pnpm -r typecheck` 5/5, `pnpm lint` limpo, `pnpm -r test` 384 verdes.
 
 ## GU-103 — Parser e loader de eventos com checkpoint retomavel
 **Data:** 2026-07-31 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-103/

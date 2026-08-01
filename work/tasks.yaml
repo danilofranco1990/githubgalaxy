@@ -333,7 +333,14 @@ tasks:
     filesHint:
       - packages/pipeline/src/ingest/orchestrator.ts
       - packages/pipeline/src/cli.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-104
+    completedAt: 2026-08-01T21:30:00-03:00
+    riskNotes:
+      - "Lock do acceptance #5 foi implementado como advisory lock do Postgres (pg_try_advisory_lock em conexao dedicada) em vez de Redis — Redis foi eliminado pelo ADR-20260728-hospedagem (mesma divergencia ja registrada no GU-007). Detalhe em summary.md."
+      - "Lacuna 404 nao grava checkpoint (re-run re-testa); hora com erro de rede/load segue para o relatorio final — nunca aborta o run (backfill de ~130k horas)."
+      - "dry-run nao adquire lock nem escreve: usado pelo verify da task, roda sem efeitos colaterais."
+      - "Dev sem checkpoint e sem --from/--to cai para a janela do ambiente (dev=24h) com warning — nao e erro, e o modo incremental legitimo do GU-104."
 
   - id: GU-105
     agent: data-engineer

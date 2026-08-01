@@ -1,0 +1,96 @@
+# GU-104 — Comandos de verificacao (2026-08-01, data-engineer)
+
+Todos os comandos rodaram na raiz do monorepo, Windows PowerShell 5.1.
+Bancos locais: ClickHouse http://localhost:8123 (docker universe-clickhouse),
+Postgres localhost:5432 db `universe` (docker universe-postgres).
+
+## 1. Typecheck + lint + testes do pacote
+
+```bash
+pnpm --filter @gu/pipeline typecheck
+# tsc --noEmit — sem saida, exit 0
+
+pnpm --filter @gu/pipeline lint
+# ESLint — sem erros, exit 0
+
+pnpm --filter @gu/pipeline test src/ingest/
+#  Test Files  5 passed (5)
+#       Tests  87 passed (87)
+#   Duration  12.37s
+
+pnpm --filter @gu/pipeline test src/ingest/orchestrator.test.ts
+#  Test Files  1 passed (1)
+#       Tests  21 passed (21)
+#   Duration  7.66s   (2 integracao reais: ClickHouse + Postgres locais)
+```
+
+## 2. Verificacao monorepo (nunca --filter sozinho)
+
+```bash
+pnpm -r typecheck
+# 5/5 pacotes (config, schema, pipeline, universe, web) — sem erros, exit 0
+
+pnpm -r test
+# packages/schema: 6 files, 294 passed
+# packages/pipeline: 6 files, 90 passed
+# exit 0  (384 testes verdes — 363 pre-existentes + 21 do GU-104)
+```
+
+## 3. CLI — casos reais (dry-run nunca toca bancos nem disco)
+
+```bash
+# (a) Janela dev (GU_ENV default): 2026-07-31T00:00Z .. 2026-08-01T00:00Z = 25 horas
+pnpm pipeline ingest --window 24h --dry-run
+# janela (GU_ENV=dev, --window 24h): 2026-07-31T00:00:00.000Z..2026-08-01T00:00:00.000Z
+# [ingest] 100% | 25/25 horas | 0 evt/s | ETA 0s
+# relatorio final: 25 planejadas, 25 dry-run (0 baixadas/0 puladas/0 lacunas/0 falhas), 0 linhas, exit 0
+# (sem escrita: pipeline_runs e events_raw seguem vazios)
+
+# (b) --window invalido -> erro, exit 1
+pnpm pipeline ingest --window 25h --dry-run
+# erro: --window invalido: "25h" (esperado 24h | 30d | full)
+# exit 1
+
+# (c) --from/--to vencem --window (com warning)
+pnpm pipeline ingest --from 2011-02-12 --to 2026-07-31 --window 30d --dry-run
+# aviso: --window 30d ignorado porque --from/--to foram fornecidos
+# janela prod: 2011-02-12T00:00:00.000Z..2026-07-31T00:00:00.000Z (135553 horas)
+# (execucao completa matada pelo timeout da shell ~120s; dry-run puro, sem efeitos)
+
+# (d) --since-last sem checkpoint -> fallback com warning
+pnpm pipeline ingest --since-last --dry-run
+# aviso: sem checkpoint anterior (pipeline_runs vazio) — caindo para a janela do ambiente (GU_ENV=dev)
+# janela (GU_ENV=dev, --since-last sem checkpoint): 2026-07-31T00:00:00.000Z..2026-08-01T00:00:00.000Z (25 horas)
+# exit 0
+
+# (e) --since-last com checkpoint (injetado e removido manualmente no banco dev)
+docker exec universe-postgres psql -U postgres -d universe \
+  -c "INSERT INTO pipeline_runs (stage, target, status, events_loaded) VALUES ('ingest','2025-06-15-10','done',12345)"
+pnpm pipeline ingest --since-last --dry-run
+# janela resolvida (incremental desde 2025-06-15-10): 2025-06-15T11:00:00.000Z..2026-08-01T03:00:00.000Z (9881 horas)
+# exit 0
+docker exec universe-postgres psql -U postgres -d universe \
+  -c "DELETE FROM pipeline_runs WHERE target='2025-06-15-10'"
+```
+
+## 4. Bancos dev sem residuo apos tudo
+
+```bash
+docker exec universe-postgres psql -U postgres -d universe -c "SELECT count(*) FROM pipeline_runs"
+# 0
+
+docker exec universe-clickhouse clickhouse-client --query "SELECT count() FROM events_raw"
+# 0
+```
+
+## 5. Estado do git
+
+```bash
+git status --short
+#  M package.json                        (script raiz "pipeline")
+#  M packages/pipeline/package.json      (script "cli")
+#  M packages/pipeline/src/index.ts      (barrel: exporta orchestrator)
+#  ?? packages/pipeline/src/cli.ts
+#  ?? packages/pipeline/src/ingest/orchestrator.ts
+#  ?? packages/pipeline/src/ingest/orchestrator.test.ts
+```
