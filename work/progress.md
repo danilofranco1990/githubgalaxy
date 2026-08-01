@@ -19,7 +19,7 @@ Formato:
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
-| L1 — Ingestao | GU-101 a GU-108 | 4/8 | Dados |
+| L1 — Ingestao | GU-101 a GU-108 | 5/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 1/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **13/74** (+2 DEFERRED) | |
+| **Total** | | **14/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,36 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-105 — Materialized view mv_dev_commits_monthly
+**Data:** 2026-08-01 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-105/
+
+- `infra/clickhouse/mv_dev_commits_monthly.sql` (deliverable, idempotente, sem
+  POPULATE) + `packages/pipeline/src/aggregate/mv.ts` (compensacao do reparo +
+  `monthKey`) + integracao cirurgica no `loader.ts` (GU-103) + `mv.test.ts`
+  (9 testes: 4 unit + 5 integracao reais no CH/Postgres locais). MV agrega
+  PushEvent por `(actor_id, month)` somando `push_distinct_size`,
+  SummingMergeTree, incremental por INSERT; login mais recente via
+  `AggregateFunction(argMax, String, DateTime)`.
+- **Decisao medida (SimpleAggregateFunction NAO serve):** rejeita `argMax` no
+  CH 24.8 (BAD_ARGUMENTS medido). `AggregateFunction(argMax, ...)` funciona
+  dentro de SummingMergeTree — o engine mergea os estados; leitura
+  merge-independente com `sum(commits)` + `argMaxMerge` + GROUP BY (o `FINAL`
+  do SummingMergeTree nao mergea o estado composto, medido).
+- **Decisao medida (compensacao obrigatoria):** DELETE leve em `events_raw` NAO
+  propaga para a MV no 24.8 (sem `apply_deleted_mask`; medido — MV segue com a
+  linha apagada). O reparo de hora do GU-103 duplicaria a hora na MV
+  (adversarial: 15 vs oraculo 12). `compensateRepairedHour` apaga da MV os
+  grupos `(actor_id, monthKey(hour))` e re-insere o agregado real de
+  `events_raw`; falha falha a hora (retomada refaz o reparo); MV ausente loga
+  a nota honesta e segue.
+- **Orchestrator.test.ts (GU-104) tocado:** usa o DB `default` e so limpa
+  `events_raw`; com a MV viva, cada run deixava grupos orfaos (medido: 55 rows
+  orfas no dev). Cleanup ganhou `CLEANUP_MV_SQL` (antes do de events_raw).
+- `task.verify` 9/9 PASS; `pnpm -r typecheck` 5/5; `pnpm lint` 5/5;
+  `pnpm -r test` 393 verdes (schema 294 + pipeline 99); dev limpo apos tudo
+  (events_raw 0, MV 0). Nota honesta: o "< 1s" do criterio 5 foi medido em
+  dados de teste (lookup por prefixo da PK); a forma real vem do GU-108.
 
 ## GU-104 — Orquestrador de ingestao com janela parametrizada por ambiente
 **Data:** 2026-08-01 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-104/

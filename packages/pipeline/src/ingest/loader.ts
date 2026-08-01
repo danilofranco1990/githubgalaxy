@@ -11,6 +11,9 @@
 //      por hora; o dedup por event_id dentro do arquivo e o Set abaixo; um
 //      straggler entre arquivos (mesmo event_id em duas horas) e raro e
 //      aceito/documentado — o GH Archive publica cada evento uma unica vez.
+//      Apos re-inserir uma hora reparada, a MV de commits e compensada
+//      (compensateRepairedHour, GU-105) — o DELETE leve do reparo nao propaga
+//      para materialized views no ClickHouse 24.8.
 //   4. Stream .json.gz linha a linha (createReadStream -> createGunzip ->
 //      readline): nunca carrega o arquivo inteiro em memoria; o for await
 //      exerce backpressure natural sobre o pipe.
@@ -34,6 +37,7 @@ import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { createGunzip } from 'node:zlib';
 import type { Pool } from 'pg';
+import { compensateRepairedHour } from '../aggregate/mv.js';
 import { getCheckpoint, upsertCheckpoint } from './checkpoint.js';
 import { formatUtcDateTime, parseEventLine, type EventRow } from './parser.js';
 
@@ -211,6 +215,15 @@ export async function loadHourFile(
     }
     if (batch.length > 0) {
       await flushBatch();
+    }
+
+    // GU-105: a MV de commits nao enxerga o DELETE leve do reparo (medido no
+    // ClickHouse 24.8) — sem compensacao, uma hora reparada soma duas vezes na
+    // MV. A compensacao repoe os grupos (actor_id, month) afetados a partir de
+    // events_raw; falha aqui falha a hora (checkpoint 'error') e a retomada
+    // refaz o reparo do zero — nunca duplica. Sem MV no banco, loga e segue.
+    if (repaired) {
+      await compensateRepairedHour(opts.clickhouse, hour, log);
     }
 
     await upsertCheckpoint(opts.pool, {

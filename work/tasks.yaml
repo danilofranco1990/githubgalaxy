@@ -357,7 +357,9 @@ tasks:
       - pnpm --filter @gu/pipeline test src/aggregate/mv.test.ts
     filesHint:
       - infra/clickhouse/mv_dev_commits_monthly.sql
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-105
+    completedAt: 2026-08-01 00:42:25-03:00
     riskNotes:
       - "actor_login nao e chave estavel — usuarios renomeiam. Sempre chavear por actor_id."
 

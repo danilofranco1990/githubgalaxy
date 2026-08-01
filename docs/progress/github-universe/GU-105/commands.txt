@@ -1,0 +1,123 @@
+# GU-105 — Comandos de verificacao (2026-08-01, data-engineer)
+
+Todos os comandos rodaram na raiz do monorepo, Windows PowerShell 5.1.
+Bancos locais: ClickHouse 24.8.14.39 (docker universe-clickhouse),
+Postgres localhost:5432 db `universe` (docker universe-postgres).
+
+## 1. Preflight
+
+```bash
+git status --porcelain
+# (vazio)
+python -c "import yaml; d=yaml.safe_load(open('work/tasks.yaml',encoding='utf-8')); t=d['tasks']; ids={x['id'] for x in t}; assert len(ids)==len(t); ..."
+# backlog OK - 76 tasks
+```
+
+## 2. Validacao empirica do design (ClickHouse real, antes de escrever o DDL)
+
+Problema: SimpleAggregateFunction(argMax, String, DateTime) e rejeitado:
+
+```bash
+docker exec universe-clickhouse clickhouse-client --multiquery --query "
+CREATE MATERIALIZED VIEW mv (..., last_login SimpleAggregateFunction(argMax, String, DateTime)) ENGINE = SummingMergeTree ..."
+# Received exception: Unsupported aggregate function argMax, supported functions are
+# any,anyLast,min,max,sum,... (BAD_ARGUMENTS)
+```
+
+Alternativa aceita (AggregateFunction dentro de SummingMergeTree) e o fluxo
+completo (insert -> MV, rename de login, DELETE leve nao propaga, compensacao):
+
+```bash
+docker exec universe-clickhouse clickhouse-client --multiquery --query "..."
+# MV com AggregateFunction OK
+# sem FINAL: sum(commits) + argMaxMerge -> 101/202506=8 alice, 101/202507=2 alice_new, 102/202506=7 bob
+# MV SEM compensacao (double-count): 101/202506 = 11 (3+5+3)
+# MV apos compensacao (DELETE grupo + re-INSERT): 8 alice == agregacao direta
+# DDL idempotente OK (2x)
+# SELECT count() FROM system.tables ... name='mv_dev_commits_monthly' -> 1
+```
+
+query_params com Array(UInt32) via client TS: OK (node -e probe).
+
+## 3. task.verify
+
+```bash
+pnpm --filter @gu/pipeline typecheck
+# tsc --noEmit — sem saida, exit 0
+
+pnpm --filter @gu/pipeline test src/aggregate/mv.test.ts
+#  Test Files  1 passed (1)
+#       Tests  9 passed (9)   (4 unit com fakes + 5 integracao reais)
+#   Duration  5.55s
+```
+
+## 4. DDL aplicado no dev (mesmo mecanismo do GU-101) + idempotencia
+
+```bash
+docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --queries-file infra/clickhouse/mv_dev_commits_monthly.sql
+# (exit 0) — MV criada em default
+
+docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --query "SHOW CREATE TABLE default.mv_dev_commits_monthly"
+# ENGINE = SummingMergeTree, ORDER BY (actor_id, month), colunas exatas
+
+docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --queries-file infra/clickhouse/mv_dev_commits_monthly.sql
+# IDEMPOTENTE OK (2a aplicacao exit 0, nada muda)
+```
+
+## 5. Residuo medido e corrigido: MV pegou inserts do teste do orchestrator (GU-104)
+
+```bash
+docker exec universe-clickhouse clickhouse-client --query "SELECT count() FROM default.events_raw; SELECT count() FROM default.mv_dev_commits_monthly"
+# events_raw 0 / mv_rows 55  <-- 55 grupos orfaos (teste do orchestrator usa o DB default
+#                                e limpa so events_raw; DELETE leve nao propaga para a MV)
+docker exec universe-clickhouse clickhouse-client --query "SELECT actor_id, month, sum(commits) FROM default.mv_dev_commits_monthly GROUP BY actor_id, month LIMIT 5"
+# 410065435 201501 1 dev_9000000027 ... (dados 2015-01-01/02 e 2026-07-30 do teste)
+
+# Limpeza do resíduo + correcao definitiva no orchestrator.test.ts (CLEANUP_MV_SQL)
+docker exec universe-clickhouse clickhouse-client --query "DROP TABLE default.mv_dev_commits_monthly"
+docker compose -f infra/docker/compose.yml exec -T clickhouse clickhouse-client --queries-file infra/clickhouse/mv_dev_commits_monthly.sql
+# MV recriada vazia
+
+pnpm --filter @gu/pipeline test src/ingest/orchestrator.test.ts
+#  21 passed (21) — cleanup da MV roda no beforeAll/afterAll
+
+docker exec universe-clickhouse clickhouse-client --query "SELECT (SELECT count() FROM default.events_raw) AS e, (SELECT count() FROM default.mv_dev_commits_monthly) AS mv"
+# 0  0  <- dev limpo apos o teste
+```
+
+## 6. Verificacao monorepo (nunca --filter sozinho)
+
+```bash
+pnpm -r typecheck
+# 5/5 pacotes (config, schema, pipeline, universe, web) — sem erros, exit 0
+
+pnpm -r test
+# packages/schema: 6 files, 294 passed
+# packages/pipeline: 7 files, 99 passed
+# exit 0  (393 testes verdes — 384 pre-existentes + 9 do GU-105)
+
+pnpm lint
+# 5/5 pacotes — sem erros, exit 0
+```
+
+## 7. Estado final dos bancos dev
+
+```bash
+docker exec universe-clickhouse clickhouse-client --query "SELECT (SELECT count() FROM default.events_raw) AS e, (SELECT count() FROM default.mv_dev_commits_monthly) AS mv"
+# 0  0
+docker exec universe-postgres psql -U postgres -d universe -t -c "SELECT count(*) FROM pipeline_runs"
+# 0
+```
+
+## 8. Estado do git
+
+```bash
+git status --short
+#  M packages/pipeline/src/ingest/loader.ts
+#  M packages/pipeline/src/ingest/orchestrator.test.ts
+#  M packages/pipeline/src/index.ts
+#  ?? infra/clickhouse/mv_dev_commits_monthly.sql
+#  ?? packages/pipeline/src/aggregate/mv.ts
+#  ?? packages/pipeline/src/aggregate/mv.test.ts
+#  ?? docs/progress/github-universe/GU-105/
+```
