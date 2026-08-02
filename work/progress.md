@@ -19,7 +19,7 @@ Formato:
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
-| L1 — Ingestao | GU-101 a GU-108 | 6/8 | Dados |
+| L1 — Ingestao | GU-101 a GU-108 | 7/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 1/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **15/74** (+2 DEFERRED) | |
+| **Total** | | **16/74** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,31 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-107 — Materialized view mv_dev_totals (metricas correntes por dev)
+**Data:** 2026-08-01 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-107/
+
+- `infra/clickhouse/mv_dev_totals.sql` (2 CREATE TABLE: servida + stage) +
+  `packages/pipeline/src/aggregate/totals.ts` (refresh diario + janela) +
+  `totals.test.ts` (10 testes: 3 unit + 7 integracao reais, banco proprio,
+  DDLs lidos do repo). Metricas: commits_total e commits_12m de
+  mv_dev_commits_monthly (soma + `sumIf(month >= window_start)`), repos_count
+  (uniqExact de mv_dev_language_monthly), stars_received (proxy CreateEvent
+  `ref=''` + join mv_repo_stars); base pushers UNION DISTINCT criadores.
+- **Decisao (refresh diario, NAO MV incremental):** janela rolante exige expirar
+  o mes antigo (MV incremental so soma) e stars_received exige o mapa
+  repo->criador; `EXCHANGE TABLES A AND B` troca nomes atomicamente — L3 nunca
+  le metade-antiga/metade-nova. Nao entra em REPAIRABLE_MVS (herda a correcao
+  do refresh).
+- **Bug real pego pelo teste de integracao:** `toDate(20260701)` no CH 24.8 e
+  **unix timestamp** (1970-08-23), nao YYYYMMDD — a janela caiu em 1969 e
+  commits_12m virava commits_total (20 != oraculo 12). Corrigido com
+  `toDate(toString(max(month)*100+1), '%Y%m%d')`; nota do gotcha no DDL.
+- `task.verify` 10/10 PASS; `pnpm -r typecheck` 5/5 (pegou o generico errado do
+  client: `json<T>` retorna `Promise<T[]>` — corrigido); `pnpm lint` 5/5;
+  `pnpm -r test` 408 verdes (schema 294 + pipeline 114). Flakiness pre-existente
+  medida em migrate.test.ts sob carga paralela (passa isolado; nao importa
+  totals).
 
 ## GU-106 — Materialized views mv_dev_language_monthly e mv_repo_stars
 **Data:** 2026-08-01 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-106/

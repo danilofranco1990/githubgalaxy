@@ -1,4 +1,5 @@
 export * from './aggregate/mv.js';
+export * from './aggregate/totals.js';
 export * from './ingest/checkpoint.js';
 export * from './ingest/downloader.js';
 export * from './ingest/loader.js';

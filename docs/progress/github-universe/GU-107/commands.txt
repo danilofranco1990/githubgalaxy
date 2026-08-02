@@ -1,0 +1,88 @@
+# GU-107 — mv_dev_totals: execucao
+
+Ambiente: Windows, ClickHouse 24.8 local (localhost:8123, clickhouse/clickhouse),
+Postgres local (5432). Trabalho iniciado com `git status` limpo.
+
+## 1. Preflight
+
+```bash
+git status --porcelain
+# (limpo — branch feat/gu-001-scaffold-monorepo)
+
+# sanidade do backlog: GU-107 TODO, dependsOn GU-105/GU-106 DONE
+# ADRs lidos: divisao-de-armazenamento (mv_dev_totals prevista), gharchive-clickhouse (CreateEvent=repo)
+```
+
+## 2. Medicoes decisivas (ClickHouse 24.8 real)
+
+```bash
+# toDate(numerico) e UNIX TIMESTAMP, nao YYYYMMDD — causa do bug da janela
+curl -s http://localhost:8123/?user=clickhouse --data-binary \
+  "SELECT toDate(20260701) AS d, toDate(toString(20260701), '%Y%m%d') AS d2"
+# 1970-08-23  2026-07-01
+
+# EXCHANGE TABLES: troca atomica de nomes (sem copia de dados)
+# SHOW CREATE TABLE confirma MergeTree ORDER BY actor_id nas duas tabelas
+```
+
+## 3. task.verify (criterio 4: janela, oraculo independente)
+
+```bash
+pnpm --filter @gu/pipeline test src/aggregate/totals.test.ts
+#  Test Files  1 passed (1)
+#       Tests  10 passed (10)   (3 unit com fakes + 7 integracao reais)
+#   Duration  5.43s
+```
+
+Testes de integracao (banco proprio `universe_test_totals`, DDLs lidos do repo):
+
+1. refresh == oraculo (oraculo = agregacao direta de events_raw, sem ler as MVs
+   irmas): alice {12,12,2,3}, bob {8,8,1,1}, dani {0,0,0,1}; carol (watcher) e
+   felipe (CreateEvent de branch) sem linha
+2. janela rolante: pushes de 2025 contam em commits_total (20) e NAO em
+   commits_12m (12); virada 2026-06-30 23:50 / 2026-07-01 00:10 conta nos dois
+3. novo push no mes corrente: refresh recalcula (29/21)
+4. idempotente: refresh 2x == refresh 1x
+5. adversarial: reparo de hora SEM compensacao => 31/23 (double-count); com
+   compensateRepairedHour => volta a 29/21
+6. leitura completa < 30s (medicao de forma, teto de folga documentado no summary)
+7. failure: INSERT com erro relanca e a tabela servida fica intocada
+
+## 4. Verificacao monorepo (nunca --filter sozinho)
+
+```bash
+pnpm -r typecheck
+# 5/5 pacotes (config, schema, pipeline, universe, web) — sem erros, exit 0
+# (pegou 1 erro real meu: json<TotalsRow[]>() — o generico do client e a LINHA,
+#  o retorno e Promise<T[]>; corrigido para json<TotalsRow>())
+
+pnpm -r test
+# packages/schema: 6 files, 294 passed
+# packages/pipeline: 8 files, 117 passed
+# exit 0  (408 testes verdes — 398 pre-existentes + 10 do GU-107)
+# Obs.: migrate.test.ts flaky sob carga paralela (2/3 rodadas) — passa isolado
+# e na suite completa na 3a rodada; pre-existente, nao importa totals
+
+pnpm lint
+# 5/5 pacotes — sem erros, exit 0
+```
+
+## 5. Estado final dos bancos dev
+
+```bash
+# scratch de medicao removido
+curl -s http://localhost:8123/?user=clickhouse --data-binary "DROP DATABASE IF EXISTS scratch_oracle"
+# banco de teste universo_test_totals droppado ao fim da suite (afterAll)
+# dev (default) intocado: apenas as MVs de GU-105/106 vivas
+```
+
+## 6. Estado do git
+
+```bash
+git status --short
+#  M packages/pipeline/src/index.ts
+#  ?? infra/clickhouse/mv_dev_totals.sql
+#  ?? packages/pipeline/src/aggregate/totals.ts
+#  ?? packages/pipeline/src/aggregate/totals.test.ts
+#  ?? docs/progress/github-universe/GU-107/
+```

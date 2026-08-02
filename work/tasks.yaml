@@ -397,7 +397,12 @@ tasks:
       - pnpm --filter @gu/pipeline test src/aggregate/totals.test.ts
     filesHint:
       - infra/clickhouse/mv_dev_totals.sql
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-107
+    completedAt: 2026-08-01T21:24:38-03:00
+    riskNotes:
+      - "Janela NAO cabe em MV incremental (nunca expira o mes antigo) — refresh diario com EXCHANGE TABLES"
+      - "MEDIDO: toDate(numerico) e unix timestamp no 24.8 — janela via toString + '%Y%m%d' (teste de virada de mes pegou o bug: 20 != 12)"
 
   - id: GU-108
     agent: release-devops
