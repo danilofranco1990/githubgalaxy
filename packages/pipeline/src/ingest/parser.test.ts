@@ -204,6 +204,77 @@ describe('parseEventLine — shape e conversoes', () => {
   });
 });
 
+describe('parseEventLine — pushCommitCountKnown (GU-109, ADR-20260802)', () => {
+  // Formato novo do GH Archive (>= 2025-11) removeu size/distinct_size/commits[].
+  // A metrica de commits fica oficialmente INDISPONIVEL para esses eventos — a
+  // flag so marca o parse; o loader conta e o checkpoint/manifest registram.
+
+  it('PushEvent novo sem distinct_size -> false (metrica indisponivel)', () => {
+    const line = JSON.parse(eventLine()) as Record<string, unknown>;
+    const payload = line.payload as Record<string, unknown>;
+    delete payload.distinct_size;
+    delete payload.size;
+    delete payload.commits;
+    const result = parseEventLine(JSON.stringify(line));
+    expect(result.kind).toBe('event');
+    if (result.kind !== 'event') throw new Error('deveria ser evento');
+    expect(result.pushCommitCountKnown).toBe(false);
+    expect(result.row.push_distinct_size).toBe(0);
+  });
+
+  it('PushEvent com distinct_size numero -> true (inclui 0 real)', () => {
+    const line = JSON.parse(eventLine()) as Record<string, unknown>;
+    const payload = line.payload as Record<string, unknown>;
+    payload.distinct_size = 0;
+    const zero = parseEventLine(JSON.stringify(line));
+    expect(zero.kind).toBe('event');
+    if (zero.kind !== 'event') throw new Error('deveria ser evento');
+    expect(zero.pushCommitCountKnown).toBe(true);
+    expect(zero.row.push_distinct_size).toBe(0);
+  });
+
+  it('PushEvent com distinct_size positivo -> true', () => {
+    const result = parseEventLine(eventLine());
+    expect(result.kind).toBe('event');
+    if (result.kind !== 'event') throw new Error('deveria ser evento');
+    expect(result.pushCommitCountKnown).toBe(true);
+    expect(result.row.push_distinct_size).toBe(2);
+  });
+
+  it('PushEvent com distinct_size NaN ou string -> false (garbage = desconhecido)', () => {
+    const nan = JSON.parse(eventLine()) as Record<string, unknown>;
+    ((nan.payload as Record<string, unknown>).distinct_size = Number.NaN);
+    const nanResult = parseEventLine(JSON.stringify(nan));
+    expect(nanResult.kind).toBe('event');
+    if (nanResult.kind !== 'event') throw new Error('deveria ser evento');
+    expect(nanResult.pushCommitCountKnown).toBe(false);
+
+    const str = JSON.parse(eventLine()) as Record<string, unknown>;
+    ((str.payload as Record<string, unknown>).distinct_size = '5');
+    const strResult = parseEventLine(JSON.stringify(str));
+    expect(strResult.kind).toBe('event');
+    if (strResult.kind !== 'event') throw new Error('deveria ser evento');
+    expect(strResult.pushCommitCountKnown).toBe(false);
+    expect(strResult.row.push_distinct_size).toBe(0);
+  });
+
+  it('nao-PushEvent -> null (nao se aplica)', () => {
+    for (const type of ['CreateEvent', 'WatchEvent', 'ForkEvent', 'IssuesEvent', 'PullRequestEvent', 'MemberEvent']) {
+      const result = parseEventLine(eventLine({ type }));
+      expect(result.kind).toBe('event');
+      if (result.kind !== 'event') throw new Error('deveria ser evento');
+      expect(result.pushCommitCountKnown).toBeNull();
+    }
+  });
+
+  it('payload ausente (evento antigo) -> false para PushEvent (metrica desconhecida)', () => {
+    const result = parseEventLine(eventLine({ payload: null }));
+    expect(result.kind).toBe('event');
+    if (result.kind !== 'event') throw new Error('deveria ser evento');
+    expect(result.pushCommitCountKnown).toBe(false);
+  });
+});
+
 describe('parseEventLine — clamp de UInt16', () => {
   it('distinct_size 65536 -> clamp para 65535 e sinaliza clampedDistinctSize', () => {
     const { row, clampedDistinctSize } = expectEvent(

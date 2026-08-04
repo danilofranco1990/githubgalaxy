@@ -1,3 +1,4 @@
+export * from './aggregate/coverage.js';
 export * from './aggregate/mv.js';
 export * from './aggregate/totals.js';
 export * from './ingest/checkpoint.js';

@@ -76,6 +76,8 @@ interface FakeCheckpointState {
   started_at: Date;
   finished_at: Date | null;
   error: string | null;
+  pushes_total: number;
+  pushes_without_count: number;
 }
 
 /** Pool fake: implementa so o SQL do checkpoint (get/upsert). */
@@ -92,15 +94,18 @@ class FakePool {
       const row = this.checkpoints.get(`${stage}:${target}`);
       return { rows: row === undefined ? [] : [row as unknown as Record<string, unknown>] };
     }
-    const [stage, target, status, rows, startedAt, finishedAt, error] = params as [
-      string,
-      string,
-      string,
-      number,
-      Date,
-      Date | null,
-      string | null,
-    ];
+    const [stage, target, status, rows, startedAt, finishedAt, error, pushesTotal, pushesWithoutCount] =
+      params as [
+        string,
+        string,
+        string,
+        number,
+        Date,
+        Date | null,
+        string | null,
+        number,
+        number,
+      ];
     const key = `${stage}:${target}`;
     const existing = this.checkpoints.get(key);
     this.checkpoints.set(key, {
@@ -112,6 +117,8 @@ class FakePool {
       started_at: existing?.started_at ?? startedAt,
       finished_at: finishedAt,
       error,
+      pushes_total: pushesTotal ?? 0,
+      pushes_without_count: pushesWithoutCount ?? 0,
     });
     return { rows: [] };
   }
@@ -186,6 +193,8 @@ describe('loadHourFile — unit (client fake)', () => {
       started_at: new Date('2026-07-30T14:10:00Z'),
       finished_at: new Date('2026-07-30T14:11:00Z'),
       error: null,
+      pushes_total: 90,
+      pushes_without_count: 90,
     });
     // Caminho inexistente de proposito: se o loader tentasse abrir o arquivo,
     // o teste falharia com ENOENT.
@@ -198,6 +207,69 @@ describe('loadHourFile — unit (client fake)', () => {
     expect(result.inserted).toBe(0);
     expect(fake.insertCalls).toHaveLength(0);
     expect(fake.queries).toHaveLength(0);
+    // Skip nao reescreve cobertura: os valores vieram do run original.
+    const checkpoint = await getCheckpoint(pool as unknown as Pool, 'ingest', TEST_HOUR_TARGET);
+    expect(checkpoint?.pushes_total).toBe(90);
+    expect(checkpoint?.pushes_without_count).toBe(90);
+  });
+
+  it('cobertura: PushEvents do formato novo contam sem contagem e logam warning', async () => {
+    const dir = await makeTempDir();
+    // 3 PushEvents formato novo (sem distinct_size), 1 PushEvent antigo (com),
+    // 2 nao-PushEvent — os nao-PushEvent nao entram nos contadores de cobertura.
+    const lines = [
+      JSON.stringify({
+        id: '10001', type: 'PushEvent',
+        actor: { id: 1, login: 'a' }, repo: { id: 1, name: 'a/b' },
+        payload: { push_id: 1, ref: 'refs/heads/main' },
+        created_at: '2026-07-30T14:00:00Z',
+      }),
+      JSON.stringify({
+        id: '10002', type: 'PushEvent',
+        actor: { id: 1, login: 'a' }, repo: { id: 1, name: 'a/b' },
+        payload: { push_id: 2, ref: 'refs/heads/main' },
+        created_at: '2026-07-30T14:01:00Z',
+      }),
+      eventLine(1003, 'PushEvent', createdAtWithinHour(2)), // com distinct_size=1
+      JSON.stringify({
+        id: '10004', type: 'PushEvent',
+        actor: { id: 1, login: 'a' }, repo: { id: 1, name: 'a/b' },
+        payload: { push_id: 4, ref: 'refs/heads/main' },
+        created_at: '2026-07-30T14:03:00Z',
+      }),
+      eventLine(1005, 'WatchEvent', createdAtWithinHour(4)),
+      eventLine(1006, 'CreateEvent', createdAtWithinHour(5)),
+    ];
+    const filePath = await writeGzipLines(dir, 'cobertura.json.gz', lines);
+    const fake = new FakeClickHouse();
+    const pool = new FakePool();
+    const logged: string[] = [];
+    const result = await loadHourFile(filePath, TEST_HOUR, loadOpts(fake, pool, (m) => logged.push(m)));
+    expect(result.pushesTotal).toBe(4);
+    expect(result.pushesWithoutCount).toBe(3);
+    const checkpoint = await getCheckpoint(pool as unknown as Pool, 'ingest', TEST_HOUR_TARGET);
+    expect(checkpoint?.pushes_total).toBe(4);
+    expect(checkpoint?.pushes_without_count).toBe(3);
+    const warning = logged.find((message) => message.includes('sem payload.distinct_size'));
+    expect(warning).toBeDefined();
+    expect(warning ?? '').toContain('hora 2026-07-30-14');
+    expect(warning ?? '').toContain('3 PushEvents sem payload.distinct_size');
+    expect(warning ?? '').toContain('ADR-20260802, regra 7');
+  });
+
+  it('cobertura: hora 100% formato antigo tem without 0 e NAO loga warning', async () => {
+    const dir = await makeTempDir();
+    const lines = [1, 2, 3].map((n) => eventLine(9_200_000_000 + n, 'PushEvent', createdAtWithinHour(n)));
+    const filePath = await writeGzipLines(dir, 'antigo.json.gz', lines);
+    const fake = new FakeClickHouse();
+    const pool = new FakePool();
+    const logged: string[] = [];
+    const result = await loadHourFile(filePath, TEST_HOUR, loadOpts(fake, pool, (m) => logged.push(m)));
+    expect(result.pushesTotal).toBe(3);
+    expect(result.pushesWithoutCount).toBe(0);
+    expect(logged.some((message) => message.includes('sem payload.distinct_size'))).toBe(false);
+    const checkpoint = await getCheckpoint(pool as unknown as Pool, 'ingest', TEST_HOUR_TARGET);
+    expect(checkpoint?.pushes_without_count).toBe(0);
   });
 
   it(

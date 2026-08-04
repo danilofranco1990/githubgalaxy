@@ -1,7 +1,7 @@
 {
   "extends": "@gu/config/tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": "src"
+    "rootDir": "."
   },
-  "include": ["src"]
+  "include": ["src", "scripts"]
 }

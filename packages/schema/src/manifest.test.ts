@@ -53,6 +53,13 @@ function validMeta(overrides: Record<string, unknown> = {}): Record<string, unkn
     constellations_included: 2,
     nebulas_included: 2,
     language_coverage_pct: 87.4,
+    commit_coverage: {
+      window_start: '2011-02-12',
+      window_end: '2026-08-02',
+      pushes_with_commit_count: 8_123_400_000,
+      pushes_without_commit_count: 0,
+      status: 'complete',
+    },
     ...overrides,
   };
 }
@@ -223,9 +230,10 @@ describe('nomes de campo — o manifest e wire format, renomear campo e o modo d
     ]);
   });
 
-  it('meta tem exatamente os 7 campos, com totais ao lado dos incluidos (criterio 3)', () => {
+  it('meta tem exatamente os 8 campos, com totais ao lado dos incluidos (criterio 3)', () => {
     const manifest = expectOk(validManifest());
     expect(Object.keys(manifest.meta).sort()).toEqual([
+      'commit_coverage',
       'constellations_included',
       'language_coverage_pct',
       'nebulas_included',
@@ -462,6 +470,139 @@ describe('recorte explicito — regra inviolavel #6 executavel, nao documental',
   });
 });
 
+describe('commit_coverage — GU-109 / ADR-20260802: cobertura da metrica de commits', () => {
+  function coverageMeta(coverage: Record<string, unknown>): Record<string, unknown> {
+    return manifestWithMeta({
+      commit_coverage: {
+        window_start: '2011-02-12',
+        window_end: '2026-08-02',
+        pushes_with_commit_count: 8_123_400_000,
+        pushes_without_commit_count: 0,
+        status: 'complete',
+        ...coverage,
+      },
+    });
+  }
+
+  it('e obrigatorio: manifest sem commit_coverage e rejeitado', () => {
+    const meta = validMeta();
+    delete meta.commit_coverage;
+    const error = expectFail(validManifest({ meta }));
+    expect(error.code).toBe('INVALID_SHAPE');
+    expect(issuePaths(error)).toContain('meta.commit_coverage');
+  });
+
+  it('aceita cobertura complete (janela antiga, sem pushes sem contagem)', () => {
+    const manifest = expectOk(coverageMeta({}));
+    expect(manifest.meta.commit_coverage.status).toBe('complete');
+    expect(manifest.meta.commit_coverage.pushes_without_commit_count).toBe(0);
+  });
+
+  it('aceita cobertura partial (janela atravessa a virada de formato 2025-10/11)', () => {
+    const manifest = expectOk(
+      coverageMeta({
+        pushes_with_commit_count: 95_000_000_000,
+        pushes_without_commit_count: 5_000_000_000,
+        status: 'partial',
+      }),
+    );
+    expect(manifest.meta.commit_coverage.status).toBe('partial');
+  });
+
+  it('aceita cobertura unavailable com janela cheia e 100% sem contagem (formato novo)', () => {
+    const manifest = expectOk(
+      coverageMeta({
+        window_start: '2026-07-03',
+        window_end: '2026-08-02',
+        pushes_with_commit_count: 0,
+        pushes_without_commit_count: 116_931_380,
+        status: 'unavailable',
+      }),
+    );
+    expect(manifest.meta.commit_coverage.status).toBe('unavailable');
+  });
+
+  it('rejeita complete com pushes sem contagem — esconde a janela do formato novo', () => {
+    const error = expectFail(coverageMeta({ pushes_without_commit_count: 1 }));
+    expect(error.code).toBe('INVALID_SHAPE');
+    expect(issuePaths(error)).toEqual(['meta.commit_coverage.status']);
+  });
+
+  it('rejeita unavailable com contagem conhecida > 0', () => {
+    const error = expectFail(coverageMeta({ status: 'unavailable' }));
+    expect(issuePaths(error)).toEqual(['meta.commit_coverage.status']);
+  });
+
+  it('rejeita partial com um dos lados zerado', () => {
+    expect(issuePaths(expectFail(coverageMeta({ status: 'partial' })))).toEqual([
+      'meta.commit_coverage.status',
+    ]);
+    expect(
+      issuePaths(
+        expectFail(
+          coverageMeta({ pushes_with_commit_count: 0, pushes_without_commit_count: 5, status: 'partial' }),
+        ),
+      ),
+    ).toEqual(['meta.commit_coverage.status']);
+  });
+
+  it('rejeita ambas as contagens zeradas com status != unavailable', () => {
+    const error = expectFail(
+      coverageMeta({ pushes_with_commit_count: 0, pushes_without_commit_count: 0 }),
+    );
+    expect(issuePaths(error)).toEqual(['meta.commit_coverage.status']);
+  });
+
+  it('rejeita janela invertida (window_start > window_end)', () => {
+    const error = expectFail(
+      coverageMeta({ window_start: '2026-08-02', window_end: '2026-07-03' }),
+    );
+    expect(error.code).toBe('INVALID_SHAPE');
+    expect(issuePaths(error)).toEqual(['meta.commit_coverage']);
+  });
+
+  it('acumula todas as inconsistencias de cobertura numa unica passada', () => {
+    const error = expectFail(
+      coverageMeta({
+        window_start: '2026-08-02',
+        window_end: '2026-07-03',
+        pushes_with_commit_count: 0,
+        pushes_without_commit_count: 0,
+      }),
+    );
+    // Ambas zeradas -> so 'unavailable' combina (issue de status) + janela invertida.
+    expect(issuePaths(error).sort()).toEqual([
+      'meta.commit_coverage',
+      'meta.commit_coverage.status',
+    ]);
+  });
+
+  it('contagens negativas sao rejeitadas por CountSchema', () => {
+    const error = expectFail(coverageMeta({ pushes_without_commit_count: -1 }));
+    expect(issuePaths(error)).toContain('meta.commit_coverage.pushes_without_commit_count');
+  });
+
+  it('status fora do enum e rejeitado', () => {
+    const error = expectFail(coverageMeta({ status: 'parcial' }));
+    expect(issuePaths(error)).toContain('meta.commit_coverage.status');
+  });
+
+  it('window_start vazia e rejeitada — janela declarada nunca e vazia no manifest', () => {
+    // O '' so existe no retorno do commitCoverageFromRuns quando NADA foi
+    // ingerido — e ai nao ha manifest a publicar. Manifest publicado declara a
+    // janela, mesmo que a cobertura seja 'unavailable' (janela cheia, sem contagem).
+    const error = expectFail(
+      coverageMeta({
+        window_start: '',
+        pushes_with_commit_count: 0,
+        pushes_without_commit_count: 116_931_380,
+        status: 'unavailable',
+      }),
+    );
+    expect(issuePaths(error)).toContain('meta.commit_coverage.window_start');
+  });
+});
+
 describe('language_coverage_pct — GU-205', () => {
   it.each([
     ['abaixo de zero', -0.1],
@@ -584,7 +725,7 @@ describe('campos desconhecidos — z.object remove, nao rejeita (forward-compat 
   it('campo extra dentro de meta e removido', () => {
     const manifest = expectOk(manifestWithMeta({ total_black_holes: 7 }));
     expect('total_black_holes' in manifest.meta).toBe(false);
-    expect(Object.keys(manifest.meta)).toHaveLength(7);
+    expect(Object.keys(manifest.meta)).toHaveLength(8);
   });
 
   it('campo extra dentro de uma galaxia e removido', () => {

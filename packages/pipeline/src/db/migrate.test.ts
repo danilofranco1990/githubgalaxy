@@ -120,6 +120,9 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
           ['started_at', { data_type: 'timestamp with time zone', is_nullable: 'NO' }],
           ['finished_at', { data_type: 'timestamp with time zone', is_nullable: 'YES' }],
           ['error', { data_type: 'text', is_nullable: 'YES' }],
+          // GU-109 (migration 002): cobertura da metrica de commits por hora.
+          ['pushes_total', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['pushes_without_count', { data_type: 'bigint', is_nullable: 'NO' }],
         ]),
       );
       expect(byTable.get('tile_manifest')).toEqual(

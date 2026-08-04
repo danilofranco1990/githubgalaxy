@@ -63,6 +63,7 @@ const ISSUE_REASON = {
   schemaVersionIncompatible: 'SCHEMA_VERSION_INCOMPATIBLE',
   schemaVersionMalformed: 'SCHEMA_VERSION_MALFORMED',
   recorteInconsistente: 'RECORTE_INCONSISTENTE',
+  coverageInconsistente: 'COVERAGE_INCONSISTENTE',
 } as const;
 
 /** `MAJOR.MINOR.PATCH`, so digitos. Sem pre-release/build: o pipeline nao emite esses. */
@@ -182,6 +183,38 @@ export const ManifestMetaSchema = z.object({
    * faixa e viaja junto do universo — a metrica honesta da regra inviolavel #7.
    */
   language_coverage_pct: z.number().min(0).max(100),
+
+  /**
+   * Cobertura da metrica de commits por janela ingerida (ADR-20260802, GU-109).
+   *
+   * O GH Archive removeu `payload.distinct_size` do PushEvent em ~2025-11; para esses
+   * eventos a metrica de commits e oficialmente **indisponivel** (nunca inventada — regras
+   * inviolaveis 6 e 7). Este campo declara, com numeros, quanto da janela tem contagem
+   * conhecida: `pushes_with_commit_count` ao lado de `pushes_without_commit_count` (o total
+   * ao lado do incluido, como `total_orgs`/`constellations_included`), a janela a que se
+   * referem e o `status`.
+   *
+   * O campo e **obrigatorio** de proposito: cobertura e parte do contrato. Um manifest sem
+   * ele nao diz nada sobre a honestidade da metrica de commits — e rejeitado. Nenhum
+   * manifest publicado existe ainda, entao tornar obrigatorio nao quebra contrato com
+   * cliente; quem publicar a partir de agora e forcado a declarar a cobertura.
+   */
+  commit_coverage: z.object({
+    /**
+     * Inicio da janela de ingestao ('YYYY-MM-DD', UTC). Sempre nao-vazia: um
+     * manifest publicado cobre uma janela real; quando nada foi ingerido o
+     * writer (GU-604) nao deve publicar manifest (commitCoverageFromRuns
+     * sinaliza isso devolvendo '' — o sinal interno, nunca o valor emitido).
+     */
+    window_start: z.string().min(1),
+    /** Fim da janela de ingestao ('YYYY-MM-DD', UTC). Mesma regra de `window_start`. */
+    window_end: z.string().min(1),
+    /** PushEvents com `payload.distinct_size` conhecido na janela. */
+    pushes_with_commit_count: CountSchema,
+    /** PushEvents sem `payload.distinct_size` (formato novo >= 2025-11) na janela. */
+    pushes_without_commit_count: CountSchema,
+    status: z.enum(['complete', 'partial', 'unavailable']),
+  }),
 });
 
 /**
@@ -420,12 +453,89 @@ function refineRecorte(
 }
 
 /**
+ * Validacoes cruzadas da cobertura de commits — a regra inviolavel #6 aplicada a
+ * metrica de commits (ADR-20260802, GU-109).
+ *
+ * O `status` declarado tem que ser coerente com as contagens; um manifest que
+ * declara 'complete' com `pushes_without_commit_count > 0` esta escondendo a
+ * janela sem contagem — o corte silencioso que o contrato proibe. Janela
+ * invertida (`window_start > window_end`) e geometria impossivel.
+ *
+ * Emite TODAS as inconsistencias encontradas, como `refineRecorte`.
+ */
+function refineCommitCoverage(
+  manifest: z.infer<typeof UniverseManifestObjectSchema>,
+  ctx: z.RefinementCtx,
+): void {
+  const { meta } = manifest;
+  const { commit_coverage: coverage } = meta;
+  const { status, pushes_with_commit_count: withCount, pushes_without_commit_count: withoutCount } =
+    coverage;
+
+  if (status === 'complete' && withoutCount !== 0) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['meta', 'commit_coverage', 'status'],
+      message:
+        `status 'complete' com ${withoutCount} pushes sem contagem conhecida: ` +
+        `a cobertura declarada esconde a janela do formato novo (>= 2025-11)`,
+      params: { reason: ISSUE_REASON.coverageInconsistente },
+    });
+  }
+
+  if (status === 'unavailable' && withCount !== 0) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['meta', 'commit_coverage', 'status'],
+      message:
+        `status 'unavailable' com ${withCount} pushes de contagem conhecida: ` +
+        `nada ingerido nao combina com contagens maiores que zero`,
+      params: { reason: ISSUE_REASON.coverageInconsistente },
+    });
+  }
+
+  if (status === 'partial' && (withCount === 0 || withoutCount === 0)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['meta', 'commit_coverage', 'status'],
+      message:
+        `status 'partial' exige contagens dos dois lados (com e sem ` +
+        `distinct_size), veio with=${withCount}, without=${withoutCount}`,
+      params: { reason: ISSUE_REASON.coverageInconsistente },
+    });
+  }
+
+  if (withCount === 0 && withoutCount === 0 && status !== 'unavailable') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['meta', 'commit_coverage', 'status'],
+      message:
+        `ambas as contagens zeradas (nada ingerido na janela) so combinam com ` +
+        `status 'unavailable', veio '${status}'`,
+      params: { reason: ISSUE_REASON.coverageInconsistente },
+    });
+  }
+
+  if (coverage.window_start > coverage.window_end) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['meta', 'commit_coverage'],
+      message:
+        `janela invertida: window_start ${JSON.stringify(coverage.window_start)} > ` +
+        `window_end ${JSON.stringify(coverage.window_end)} ` +
+        `(comparacao lexicografica vale para 'YYYY-MM-DD' UTC)`,
+      params: { reason: ISSUE_REASON.coverageInconsistente },
+    });
+  }
+}
+
+/**
  * Schema publico do manifest. E ele que GU-604 usa para validar antes de publicar e que
  * `parseManifest` usa para validar o que chegou da rede — um unico schema para os dois
  * lados, pela mesma razao que `encodeTile`/`decodeTile` moram no mesmo arquivo.
  */
 export const UniverseManifestSchema =
-  UniverseManifestObjectSchema.superRefine(refineRecorte);
+  UniverseManifestObjectSchema.superRefine(refineRecorte).superRefine(refineCommitCoverage);
 
 /**
  * O manifest validado. Inferido de `UniverseManifestSchema` (`z.infer`), nunca declarado a

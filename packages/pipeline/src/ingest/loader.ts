@@ -67,6 +67,14 @@ export interface HourLoadResult {
   clampedDistinctSize: number;
   inserted: number;
   batches: number;
+  /**
+   * Cobertura da metrica de commits (GU-109, ADR-20260802): PushEvents parseados
+   * na hora e, desses, quantos sem `payload.distinct_size` (formato novo >=
+   * 2025-11) — metrica oficialmente indisponivel. Vai para o checkpoint e o
+   * manifest; nunca para o ClickHouse.
+   */
+  pushesTotal: number;
+  pushesWithoutCount: number;
   elapsedMs: number;
 }
 
@@ -79,6 +87,8 @@ interface Counters {
   clampedDistinctSize: number;
   inserted: number;
   batches: number;
+  pushesTotal: number;
+  pushesWithoutCount: number;
 }
 
 export interface ClickHouseConfig {
@@ -164,6 +174,8 @@ export async function loadHourFile(
     clampedDistinctSize: 0,
     inserted: 0,
     batches: 0,
+    pushesTotal: 0,
+    pushesWithoutCount: 0,
   };
   // Dedup intra-arquivo: ~2M eventos/hora cabem num Set de ~32 MB (2M x 8B
   // para number). O GH Archive nao repete ids dentro de um arquivo; o Set
@@ -196,6 +208,14 @@ export async function loadHourFile(
       counters.parsed += 1;
       if (parsed.clampedDistinctSize) {
         counters.clampedDistinctSize += 1;
+      }
+      // Cobertura da metrica de commits (GU-109): so PushEvents parseados contam.
+      // A flag so existe no resultado do parse — nunca vai para o ClickHouse.
+      if (parsed.row.event_type === 'PushEvent') {
+        counters.pushesTotal += 1;
+        if (parsed.pushCommitCountKnown === false) {
+          counters.pushesWithoutCount += 1;
+        }
       }
       if (seenEventIds.has(parsed.row.event_id)) {
         counters.duplicateIds += 1;
@@ -233,11 +253,24 @@ export async function loadHourFile(
       target,
       status: 'done',
       rows: counters.inserted,
+      pushesTotal: counters.pushesTotal,
+      pushesWithoutCount: counters.pushesWithoutCount,
     });
+    // Log honesto (regras 6/7, ADR-20260802): corte/metrica indisponivel nunca em
+    // silencio. Formato novo >= 2025-11 removeu distinct_size — o zero continua
+    // sendo a fonte, mas a cobertura da hora fica registrada e visivel.
+    const coverageNote =
+      counters.pushesWithoutCount > 0
+        ? `; AVISO: ${counters.pushesWithoutCount} PushEvents sem payload.distinct_size ` +
+          `(formato novo >= 2025-11) — metrica de commits indisponivel para estes ` +
+          `eventos (ADR-20260802, regra 7)`
+        : '';
     log(
       `hora ${target}: ${counters.inserted} linhas em ${counters.batches} batches ` +
         `(${counters.filtered} filtradas, ${counters.malformed} malformadas, ` +
-        `${counters.duplicateIds} duplicatas, ${counters.clampedDistinctSize} clamps de distinct_size)`,
+        `${counters.duplicateIds} duplicatas, ${counters.clampedDistinctSize} clamps de ` +
+        `distinct_size, ${counters.pushesTotal} pushes, ` +
+        `${counters.pushesWithoutCount} sem contagem)${coverageNote}`,
     );
     return { target, skipped: false, repaired, ...counters, elapsedMs: Date.now() - startedAt };
   } catch (error) {
@@ -251,6 +284,8 @@ export async function loadHourFile(
         status: 'error',
         rows: counters.inserted,
         error: message,
+        pushesTotal: counters.pushesTotal,
+        pushesWithoutCount: counters.pushesWithoutCount,
       });
     } catch (checkpointError) {
       log(
@@ -279,6 +314,8 @@ function emptyResult(target: string, skipped: boolean, elapsedMs: number): HourL
     clampedDistinctSize: 0,
     inserted: 0,
     batches: 0,
+    pushesTotal: 0,
+    pushesWithoutCount: 0,
     elapsedMs,
   };
 }

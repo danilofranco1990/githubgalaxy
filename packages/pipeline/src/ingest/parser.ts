@@ -43,7 +43,25 @@ export interface EventRow {
 }
 
 export type ParseEventResult =
-  | { kind: 'event'; row: EventRow; clampedDistinctSize: boolean }
+  | {
+      kind: 'event';
+      row: EventRow;
+      clampedDistinctSize: boolean;
+      /**
+       * A metrica de commits deste evento e conhecida? (GU-109, ADR-20260802)
+       *
+       * `true` quando PushEvent e `payload.distinct_size` existe e e numero finito
+       * (inclui 0 real — um push pode legitimamente ter 0 commits distintos, ex.
+       * merge de branch duplicada). `false` quando PushEvent e o campo esta ausente ou
+       * nao-numerico — formato novo do GH Archive (>= 2025-11) removeu
+       * `size`/`distinct_size`/`commits[]`; a metrica fica oficialmente INDISPONIVEL
+       * (nunca inventada — regras 6/7). `null` para nao-PushEvent (nao se aplica).
+       *
+       * NAO vai para o ClickHouse (EventRow/colunas inalteradas): a flag e so do
+       * parse; o loader conta e o checkpoint/manifest registram a cobertura.
+       */
+      pushCommitCountKnown: boolean | null;
+    }
   | { kind: 'malformed'; reason: string }
   | { kind: 'filtered' };
 
@@ -140,6 +158,11 @@ export function parseEventLine(line: string): ParseEventResult {
   let pushSize = 0;
   let ref = '';
   let clampedDistinctSize = false;
+  // GU-109: conhecida apenas quando PushEvent carrega distinct_size finito.
+  // Ausente/garbage = metrica indisponivel (formato novo, ADR-20260802); o
+  // loader conta essas ocorrencias para a cobertura no checkpoint/manifest.
+  // null = nao-PushEvent (nao se aplica); false = PushEvent sem contagem.
+  let pushCommitCountKnown: boolean | null = null;
   const payload = event.payload;
   if (typeof payload === 'object' && payload !== null) {
     const payloadObj = payload as Record<string, unknown>;
@@ -150,12 +173,19 @@ export function parseEventLine(line: string): ParseEventResult {
       // ADR-gharchive-clickhouse: distinct_size e a fonte de commits (size
       // infla merges/branches duplicadas; commits[] trunca em 20).
       const rawDistinctSize = payloadObj.distinct_size;
+      pushCommitCountKnown =
+        typeof rawDistinctSize === 'number' && Number.isFinite(rawDistinctSize);
       if (typeof rawDistinctSize === 'number' && rawDistinctSize > UINT16_MAX) {
         clampedDistinctSize = true;
       }
       pushDistinctSize = clampUInt16(rawDistinctSize);
       pushSize = clampUInt16(payloadObj.size);
     }
+  }
+  // PushEvent com payload ausente/null (eventos antigos): distinct_size nao
+  // existe -> metrica desconhecida, nunca inventada (regra 7).
+  if (eventType === 'PushEvent' && pushCommitCountKnown === null) {
+    pushCommitCountKnown = false;
   }
 
   return {
@@ -174,6 +204,7 @@ export function parseEventLine(line: string): ParseEventResult {
       ref,
     },
     clampedDistinctSize,
+    pushCommitCountKnown,
   };
 }
 

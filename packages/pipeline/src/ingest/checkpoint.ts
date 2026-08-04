@@ -18,6 +18,14 @@ export interface CheckpointRow {
   started_at: Date;
   finished_at: Date | null;
   error: string | null;
+  /**
+   * Cobertura da metrica de commits desta hora (GU-109, ADR-20260802).
+   * `pushes_total`: PushEvents parseados; `pushes_without_count`: desses, quantos
+   * nao carregavam `payload.distinct_size` (formato novo >= 2025-11) — metrica
+   * oficialmente indisponivel. Default 0 (runs anteriores a migration 002).
+   */
+  pushes_total: number;
+  pushes_without_count: number;
 }
 
 export interface UpsertCheckpointInput {
@@ -26,6 +34,10 @@ export interface UpsertCheckpointInput {
   status: CheckpointStatus;
   rows: number;
   error?: string;
+  /** PushEvents parseados na hora (default 0). Cobertura de GU-109. */
+  pushesTotal?: number;
+  /** PushEvents parseados sem `payload.distinct_size` (default 0). */
+  pushesWithoutCount?: number;
 }
 
 /** Linha crua do pg (int8 vem como string; timestamptz como Date). */
@@ -38,11 +50,13 @@ interface CheckpointRowDb {
   started_at: Date;
   finished_at: Date | null;
   error: string | null;
+  pushes_total: string;
+  pushes_without_count: string;
 }
 
 export async function getCheckpoint(pool: Pool, stage: string, target: string): Promise<CheckpointRow | null> {
   const result = await pool.query<CheckpointRowDb>(
-    `SELECT run_id::text, stage, target, status, rows::text, started_at, finished_at, error
+    `SELECT run_id::text, stage, target, status, rows::text, started_at, finished_at, error, pushes_total::text, pushes_without_count::text
      FROM pipeline_runs
      WHERE stage = $1 AND target = $2`,
     [stage, target],
@@ -71,15 +85,19 @@ export async function upsertCheckpoint(
   const now = new Date();
   const finishedAt = input.status === 'running' ? null : now;
   const error = input.status === 'running' ? null : (input.error ?? null);
+  const pushesTotal = input.pushesTotal ?? 0;
+  const pushesWithoutCount = input.pushesWithoutCount ?? 0;
   await pool.query(
-    `INSERT INTO pipeline_runs (stage, target, status, rows, started_at, finished_at, error)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO pipeline_runs (stage, target, status, rows, started_at, finished_at, error, pushes_total, pushes_without_count)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT (stage, target) DO UPDATE SET
        status = EXCLUDED.status,
        rows = EXCLUDED.rows,
        finished_at = EXCLUDED.finished_at,
-       error = EXCLUDED.error`,
-    [input.stage, input.target, input.status, input.rows, now, finishedAt, error],
+       error = EXCLUDED.error,
+       pushes_total = EXCLUDED.pushes_total,
+       pushes_without_count = EXCLUDED.pushes_without_count`,
+    [input.stage, input.target, input.status, input.rows, now, finishedAt, error, pushesTotal, pushesWithoutCount],
   );
 }
 
@@ -97,5 +115,7 @@ function mapCheckpointRow(row: CheckpointRowDb): CheckpointRow {
     started_at: row.started_at,
     finished_at: row.finished_at,
     error: row.error,
+    pushes_total: Number(row.pushes_total),
+    pushes_without_count: Number(row.pushes_without_count),
   };
 }

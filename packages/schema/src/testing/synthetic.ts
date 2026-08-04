@@ -608,6 +608,17 @@ export function generateSyntheticUniverse(
       constellations_included: 0,
       nebulas_included: 0,
       language_coverage_pct: languageCoveragePct,
+      // O universo sintetico nao tem pipeline_runs: a cobertura da metrica de commits
+      // e o estado honesto "nada ingerido" — janela declarada nao pode ser vazia no
+      // manifest (schema), entao usa a janela sintetica; com contagens zeradas o status
+      // so combina com 'unavailable' (refineCommitCoverage, ADR-20260802/GU-109).
+      commit_coverage: {
+        window_start: '2011-02-12',
+        window_end: '2011-02-12',
+        pushes_with_commit_count: 0,
+        pushes_without_commit_count: 0,
+        status: 'unavailable',
+      },
     },
     galaxies: tile.galaxies.map((galaxy) => ({
       id: galaxy.language,

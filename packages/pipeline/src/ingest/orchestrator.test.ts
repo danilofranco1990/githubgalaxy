@@ -85,6 +85,8 @@ interface FakeCheckpointState {
   started_at: Date;
   finished_at: Date | null;
   error: string | null;
+  pushes_total: number;
+  pushes_without_count: number;
 }
 
 /**
@@ -114,15 +116,18 @@ class FakePool {
       const row = this.checkpoints.get(`${stage}:${target}`);
       return { rows: row === undefined ? [] : [row as unknown as Record<string, unknown>] };
     }
-    const [stage, target, status, rows, startedAt, finishedAt, error] = params as [
-      string,
-      string,
-      string,
-      number,
-      Date,
-      Date | null,
-      string | null,
-    ];
+    const [stage, target, status, rows, startedAt, finishedAt, error, pushesTotal, pushesWithoutCount] =
+      params as [
+        string,
+        string,
+        string,
+        number,
+        Date,
+        Date | null,
+        string | null,
+        number,
+        number,
+      ];
     const key = `${stage}:${target}`;
     const existing = this.checkpoints.get(key);
     this.checkpoints.set(key, {
@@ -134,6 +139,8 @@ class FakePool {
       started_at: existing?.started_at ?? startedAt,
       finished_at: finishedAt,
       error,
+      pushes_total: pushesTotal ?? 0,
+      pushes_without_count: pushesWithoutCount ?? 0,
     });
     this.upsertCalls.push({ stage, target, status, rows });
     return { rows: [] };
@@ -264,6 +271,8 @@ function doneCheckpoint(target: string, rows: number): FakeCheckpointState {
     started_at: FROM,
     finished_at: FROM,
     error: null,
+    pushes_total: 0,
+    pushes_without_count: 0,
   };
 }
 

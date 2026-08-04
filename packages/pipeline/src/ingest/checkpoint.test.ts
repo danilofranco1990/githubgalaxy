@@ -111,4 +111,32 @@ describe.skipIf(!postgresAvailable)('checkpoint em pipeline_runs', () => {
     expect(row.error).toBe('ClickHouse indisponivel');
     expect(row.finished_at).toBeInstanceOf(Date);
   });
+
+  it('upsert grava e le a cobertura da metrica de commits (GU-109)', async () => {
+    await upsertCheckpoint(pool, {
+      stage: 'ingest',
+      target: '2015-03-02-10',
+      status: 'done',
+      rows: 50,
+      pushesTotal: 40,
+      pushesWithoutCount: 39,
+    });
+    const row = await getCheckpoint(pool, 'ingest', '2015-03-02-10');
+    if (row === null) throw new Error('checkpoint deveria existir');
+    expect(row.pushes_total).toBe(40);
+    expect(row.pushes_without_count).toBe(39);
+  });
+
+  it('upsert sem cobertura grava default 0 nos dois campos', async () => {
+    await upsertCheckpoint(pool, {
+      stage: 'ingest',
+      target: '2015-03-02-11',
+      status: 'done',
+      rows: 1,
+    });
+    const row = await getCheckpoint(pool, 'ingest', '2015-03-02-11');
+    if (row === null) throw new Error('checkpoint deveria existir');
+    expect(row.pushes_total).toBe(0);
+    expect(row.pushes_without_count).toBe(0);
+  });
 });

@@ -1,7 +1,7 @@
 # ADR-20260802: Re-sourcing da contagem de commits para o formato novo do GH Archive
 
-**Status**: DRAFT (aguarda decisao do owner sobre a fonte)
-**Date**: 2026-08-02
+**Status**: ACCEPTED
+**Date**: 2026-08-03
 **Deciders**: Danilo (owner)
 
 ## Contexto
@@ -25,27 +25,36 @@ Isto e **perda de fonte**, nao bug do pipeline (prova em isolamento no GU-108: i
 
 ## Decisao
 
-1. **Registrar o problema e criar backlog** (`GU-109`) para o re-sourcing da contagem de
-   commits no formato novo — nao corrigir com chute (regra 6 e 7: corte silencioso e
-   metrica inventada sao proibidos).
-2. **Fonte candidata para a contagem no formato novo** — a decidir no GU-109:
-   - A) Campos alternativos do proprio payload novo (avaliados no GU-108: `head`/`before`
-     nao contam; `push_id` nao carrega contagem) — sem esperanca.
-   - B) GH Archive/API de segunda fonte por push (`repository_id` + `push_id`): contagem de
-     commits por push via GitHub API de eventos — caro (rate limit) e nao escalonado a
-     escala do backfill.
-   - C) Re-parse historico com fonte nova: exigiria re-download de todos os arquivos do
-     formato novo (novembro/2025+), cujo custo adicional e pequeno frente ao raw ja
-     retido no ADR-divisao-de-armazenamento.
-   - **Alternativa conservadora recomendada ao owner:** declarar na UI, pelo periodo novo,
-  "commits desde 2011-02-12" como derivado do formato antigo — para a janela nova, a
-  metrica de commits honesta e **indisponivel**: persistir o zero + bandeira de cobertura
-  parcial no manifest (regras 6/7), e tratar GU-205 (gate 85%) como NAO satisfeito ate o
-  re-sourcing. Nao inventar metrica e o cenario honesto escalado.
-3. **Impacto no backfill (GU-108):** o custo de disco/tempo/projecao NAO muda (volume
-   independe do payload); o que muda e a cobertura da metrica. A janela de backfill de
-   2011->hoje teria ~95% dos anos com formato antigo (ok) e ~0,5 ano com formato novo —
-   decisao de janela fica no owner (ADR-escala / gate GU-108).
+**Decidido pelo owner em 2026-08-03: CAMINHO CONSERVADOR.** Nao existe campo fiel no
+payload novo (`head`/`before` nao contam commits; API por push nao escala ao volume do
+backfill — avaliado na causa-raiz do GU-108 e na secao de alternativas abaixo). A metrica
+de commits passa a ser oficialmente **"indisponivel"** para eventos PushEvent sem
+`payload.distinct_size` (formato novo desde ~2025-11). E proibido inventar fallback
+(regras inviolaveis 6 e 7 — corte silencioso e metrica fabricada).
+
+1. **Metrica declarada indisponivel na janela do formato novo.** O parser marca a contagem
+   como desconhecida por evento (`pushCommitCountKnown = false`); `push_distinct_size`
+   permanece 0 (schema ClickHouse inalterado — nenhum numero inventado). A contagem de
+   pushes com e sem contagem fica no checkpoint (`pipeline_runs.pushes_total` /
+   `pushes_without_count`, migration 002) e vira cobertura no manifest (GU-109).
+2. **Cobertura parcial registrada no manifest.** `meta.commit_coverage` (schema, campo
+   obrigatorio) carrega a janela (`window_start`/`window_end`), os totais de pushes com e
+   sem contagem e o `status` ('complete' | 'partial' | 'unavailable') — regra 6 executavel:
+   corte nunca e silencioso. Nenhum manifest publicado existe ainda, entao tornar o campo
+   obrigatorio nao quebra contrato com cliente.
+3. **GU-205 permanece como gate de cobertura de linguagem** e NAO se satisfaz com a janela
+   nova sem contagem: a atribuicao de galaxia por peso de eventos (ADR-atribuicao) continua
+   valida como metodo — falta a metrica da janela recente, e isso e consciencia real do
+   gate, nunca "85% maquiado".
+4. **Sem re-sourcing via API.** GitHub API por push (`repository_id` + `push_id`) fica
+   descartada na escala do backfill (rate limit desproporcional ao volume; ver alternativa
+   B abaixo). Se o GH Archive voltar a publicar a contagem, o re-sourcing e apenas
+   re-ingestao com o parser novo — o mecanismo de cobertura (GU-109) ja registra a
+   transicao de 'unavailable' para 'complete'.
+5. **Re-carga da janela impactada (>= 2025-11) com o parser novo** (GU-109): os arquivos
+   locais ja retidos (ADR-divisao-de-armazenamento) sao reingeridos sem re-download
+   (`scripts/reingest-window.ts`), o zero continua sendo a fonte e a cobertura passa a ser
+   medida, nao presumida.
 
 ## Alternativas consideradas
 
@@ -68,12 +77,14 @@ linguagem (gate GU-205) silenciosamente.
   "indisponivel/parcial", nunca fabricada — coerente com as regras 6/7.
 - **Gate de linguagem (GU-205) ganha consciencia real** do que falta (nunca "85% maquiado").
 - **Projecao de custo (GU-108) intacta**: disco/tempo nao dependem da contagem.
+- **Cobertura mensuravel**: `pipeline_runs.pushes_total/pushes_without_count` + manifest
+  `commit_coverage` permitem dizer com numeros o quanto da metrica esta indisponivel.
 
 ### Negativas
 - O universo ate o re-sourcing tera as lentes de cor/brilho comprometidas na janela recente
   (~0,5 ano) — impacto visual aceito e documentado.
-- GU-109 pode ser bloqueio ao gate de cobertura de linguagem (GU-205) enquanto nao
-  re-sourced; nao bloqueia nada de L3-L12.
+- GU-109 e bloqueio ao gate de cobertura de linguagem (GU-205) enquanto nao re-sourced;
+  nao bloqueia nada de L3-L12.
 
 ### Neutras
 - **Atribuicao de linguagem** (ADR-atribuicao) continua valida como *metodo*; falta apenas
@@ -82,4 +93,5 @@ linguagem (gate GU-205) silenciosamente.
 ## Links
 - Finding/evidence: `docs/progress/github-universe/GU-108/evidence/mudanca-formato-gharchive-2025.md`
 - Gate de custo: `docs/progress/github-universe/GU-108/cost-projection.md`
+- Execucao (parser, checkpoint, cobertura, re-carga): `docs/progress/github-universe/GU-109/summary.md`
 - Backlog: `GU-109`
