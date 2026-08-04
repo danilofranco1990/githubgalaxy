@@ -1,10 +1,13 @@
-// CLI de subcomandos do pipeline (GU-104).
+// CLI de subcomandos do pipeline (GU-104, GU-108).
 //
 //   pnpm pipeline ingest [--from AAAA-MM-DD] [--to AAAA-MM-DD]
 //                        [--window 24h | 30d | full] [--since-last] [--dry-run]
+//   pnpm pipeline stats --report
 //
 // Decisoes:
-// * Subcomando obrigatorio ('ingest'): a CLI cresce (GU-108 adiciona 'stats').
+// * Subcomando obrigatorio ('ingest' | 'stats'): 'stats' mede o que o gate
+//   financeiro (GU-108) precisa — bytes baixados, disco real no ClickHouse
+//   apos merges, parede de tempo de carga e taxa de eventos/s.
 // * Prioridade da janela: --from/--to > --since-last > --window > GU_ENV.
 //   --from/--to dados ignoram --window e --since-last com warning no log —
 //   nunca erro confuso.
@@ -29,6 +32,7 @@ import { Pool } from 'pg';
 import { pgConfigFromEnv } from './db/migrate.js';
 import { GhArchiveDownloader } from './ingest/downloader.js';
 import { clickhouseConfigFromEnv } from './ingest/loader.js';
+import { collectStats, formatStatsReport, parseStatsArgs } from './ingest/stats.js';
 import {
   GH_ARCHIVE_START,
   formatEtaMs,
@@ -249,6 +253,16 @@ function makeProgressRenderer(log: (message: string) => void): (update: Progress
 }
 
 async function runCli(argv: readonly string[]): Promise<void> {
+  const subcommand = argv[0];
+  if (subcommand === 'stats') {
+    await runStats(argv.slice(1));
+    return;
+  }
+  if (subcommand !== 'ingest') {
+    throw new RangeError(
+      `subcomando desconhecido: ${JSON.stringify(subcommand)} (esperado 'ingest' | 'stats')`,
+    );
+  }
   const args = parseIngestArgs(argv);
   const log = (message: string): void => console.log(`[ingest] ${message}`);
   const pool = new Pool({ ...pgConfigFromEnv(), max: 4 });
@@ -279,6 +293,22 @@ async function runCli(argv: readonly string[]): Promise<void> {
     if (report.lockHeldByOther) {
       console.log('[ingest] saindo: outro run de ingestao esta ativo (exit 0 — resultado esperado)');
     }
+  } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+async function runStats(argv: readonly string[]): Promise<void> {
+  const args = parseStatsArgs(argv);
+  if (!args.report) {
+    return;
+  }
+  const pool = new Pool({ ...pgConfigFromEnv(), max: 2 });
+  const clickhouse = createClient(clickhouseConfigFromEnv());
+  try {
+    const report = await collectStats(clickhouse, pool, resolveDataDir());
+    console.log(formatStatsReport(report));
   } finally {
     await pool.end();
     clickhouse.close();

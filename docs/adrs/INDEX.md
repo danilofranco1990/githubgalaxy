@@ -12,6 +12,7 @@ Registro cronologico das decisoes arquiteturais. Cada ADR e imutavel depois de A
 | [ADR-20260728-monorepo-pnpm-typescript](ADR-20260728-monorepo-pnpm-typescript.md) | Monorepo pnpm com TypeScript ponta a ponta | ACCEPTED | Resolve SDD Secao 18.1 |
 | [ADR-20260728-hospedagem](ADR-20260728-hospedagem.md) | Build local, entrega estatica — sem servidor | ACCEPTED | Resolve SDD Secao 18.2; emenda ADR-divisao-de-armazenamento |
 | [ADR-20260729-errata-tamanho-do-tile](ADR-20260729-errata-tamanho-do-tile.md) | Errata aritmetica do tamanho do tile: 40 + 36N, nao 32 + 34N | ACCEPTED | Emenda ADR-tiles-binarios-octree (so os totais; layout inalterado) |
+| [ADR-20260802-re-sourcing-commits](ADR-20260802-re-sourcing-commits.md) | Re-sourcing da contagem de commits para o formato novo do GH Archive (PullEvent sem size/distinct_size desde 2025-11) | DRAFT | Emenda ADR-escala-github-completo (metrica de commits) — aguarda decisao do owner |
 
 ## Decisoes da Secao 18 do SDD
 

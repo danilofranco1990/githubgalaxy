@@ -107,7 +107,19 @@ describe('formatHourUrl', () => {
 
   it('uses UTC components regardless of local timezone', () => {
     expect(formatHourUrl(new Date('2026-07-31T23:30:00-03:00'), 5)).toBe(
-      'https://data.gharchive.org/2026-08-01-05.json.gz',
+      'https://data.gharchive.org/2026-08-01-5.json.gz',
+    );
+  });
+
+  // MEDIDO no GH Archive real: horas 0-9 nao sao zero-padded no nome do
+  // arquivo (2026-07-30-0.json.gz existe; -00 responde 404). Padding aqui
+  // vira gap silencioso de 10/24 horas.
+  it('does not zero-pad hours 0-9 — GH Archive filenames are unpadded', () => {
+    expect(formatHourUrl(new Date('2026-07-30T00:00:00Z'), 0)).toBe(
+      'https://data.gharchive.org/2026-07-30-0.json.gz',
+    );
+    expect(formatHourUrl(new Date('2026-07-30T09:00:00Z'), 9)).toBe(
+      'https://data.gharchive.org/2026-07-30-9.json.gz',
     );
   });
 

@@ -19,7 +19,7 @@ Formato:
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
-| L1 — Ingestao | GU-101 a GU-108 | 7/8 | Dados |
+| L1 — Ingestao | GU-101 a GU-108 | 8/8 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 1/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **16/74** (+2 DEFERRED) | |
+| **Total** | | **17/75** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,29 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-108 — Medicao de custo e volume real antes de liberar o backfill completo
+**Data:** 2026-08-02 · **Agent:** release-devops · **Evidencia:** docs/progress/github-universe/GU-108/
+
+- **Gate financeiro executado com dados reais.** 30 dias do GH Archive ingeridos
+  (2026-07-03 -> 08-02, 721 arquivos / 14,20 GiB / 116.931.380 eventos) e medidos
+  pos-merge: CH `events_raw` **1,28 GiB** (~11 B/linha), CH total 1,37 GiB / 121,1M
+  linhas, Postgres 7,9 kB (721 runs), parse ~49,2k ev/s, ingest 67,6 min/30d.
+- **Projecao linear p/ 2011-02-12 -> hoje (5.650,6d / 135.614h / 15,47 anos):** factor
+  **188,35x** — raw ~2,61 TiB (teto; ADR ~1,2 TiB), events_raw ~241 GiB (teto),
+  parse ~5,2 dias (teto), download ~2-23 dias (banda 30 Mbps). Custo recorrente: **R$0**
+  (ADR-hospedagem) — o gate e Disco+Tempo. Registrado em `cost-projection.md`.
+- **GATE: full 2011->hoje NAO cabe em `D:` (521,8 GiB livres) — 2,9 TiB line o 1,3-1,5
+  TiB ADR.** NAO foi disparado; alternativa registrada (janela de **24 meses** ~470 GiB =
+  91%) e decisao **escalada ao owner** (24 meses vs expandir disco vs sem retencao de raw).
+- **Causa-raiz das MVs zeradas encontrada:** o GH Archive **removeu o `payload.size`/
+  `distinct_size`/`commits[]` do PushEvent em ~2025-11** (amostras reais 2015->2026-10
+  com campos; >= 2025-11 sem). `sum(commits)`=3 na MV em 4,29M linhas e `mv_language`
+  vazia = **perda de fonte, nao bug** (prova em isolamento probe/probe2 + insert manual).
+- **Rastreio:** new ADR `ADR-20260802-re-sourcing-commits` (DRAFT, escalado) + nova guia
+  **GU-109** no backlog (re-sourcing da contagem p/ o formato novo, pode tocar o gate
+  GU-205; nao bloqueia L3-L12). Custo do gate NAO depende da metrica zerada.
+- `task.verify` (`pnpm -r typecheck| test | lint`) roda 5/5 verde; sem codigo novo.
 
 ## GU-107 — Materialized view mv_dev_totals (metricas correntes por dev)
 **Data:** 2026-08-01 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-107/

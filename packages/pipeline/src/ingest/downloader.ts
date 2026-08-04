@@ -356,6 +356,10 @@ export function formatHourUrl(date: Date, hour: number): string {
   const year = date.getUTCFullYear();
   const month = String(date.getUTCMonth() + 1).padStart(2, '0');
   const day = String(date.getUTCDate()).padStart(2, '0');
-  const paddedHour = String(hour).padStart(2, '0');
-  return `https://data.gharchive.org/${year}-${month}-${day}-${paddedHour}.json.gz`;
+  // MEDIDO no GH Archive (2011..2026): horas 0-9 NAO sao zero-padded no
+  // nome do arquivo — '2026-07-30-0.json.gz' existe, '2026-07-30-00.json.gz'
+  // responde 404. Com padding, 10 das 24 horas viravam 'gap' silencioso
+  // (~42% dos eventos sumiam do backfill). O alvo do checkpoint (YYYY-MM-DD-HH
+  // zero-padded) e so a chave local de dedup e NAO muda.
+  return `https://data.gharchive.org/${year}-${month}-${day}-${hour}.json.gz`;
 }

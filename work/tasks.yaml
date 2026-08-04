@@ -420,10 +420,42 @@ tasks:
       - pnpm pipeline stats --report
     filesHint:
       - packages/pipeline/src/cli.ts
+      - packages/pipeline/src/ingest/stats.ts
+      - packages/pipeline/src/ingest/stats.test.ts
+      - packages/pipeline/src/ingest/downloader.ts
+      - packages/pipeline/src/ingest/downloader.test.ts
       - docs/progress/github-universe/GU-108/cost-projection.md
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-108
+    completedAt: 2026-08-02T00:45:00-03:00
     riskNotes:
       - "R-01: este e o gate financeiro do projeto. O backfill completo e o maior compromisso de custo irreversivel — medir antes de gastar."
+      - "GATE EXECUTADO: full 2011->hoje NAO cabe em D: (521,8 GiB livres) — alternativa de 24 meses escalada ao owner (cost-projection.md secao 5)"
+      - "DESCOBERTA COLATERAL: GH Archive removeu payload.size/distinct_size/commits[] do PushEvent em 2025-11 — MVs de commits/linguagem zeradas. Nao e bug do pipeline; footage em GU-109 + ADR-20260802."
+
+  - id: GU-109
+    agent: data-engineer
+    title: "Re-sourcing da contagem de commits no formato novo do GH Archive (PushEvent sem size/distinct_size desde 2025-11)"
+    dependsOn: [GU-108]
+    acceptance:
+      - "Causa-raiz registrada: GH Archive removau payload.size e payload.distinct_size do PushEvent a partir de 2025-11 (evidence GU-108)"
+      - "Definida fonte alternativa (ADR-20260802) para contar commits de pushes no formato novo — com exato satisfazendo metrica honesta (regra 7), sem chute"
+      - "Parser de ingestao atualizado para ler a nova contagem (se houver campo fiel) OU marcar a metrica como indisponivel na janela nova sem inventar numero"
+      - "Re-carga/backfill da janela impactada (>= 2025-11) com o parser novo"
+      - "MV mv_dev_commits_monthly e mv_dev_language_monthly (GU-105/106) retornam soma consistente com oraculo independente no cenario re-sourcado"
+      - "Manifest registra cobertura parcial da metrica se alguma porcao ficar indisponivel (regra 6 — sem corte silencioso)"
+    verify:
+      - pnpm pipeline ingest --window 1h      (criterio 3, arquivo do formato novo)
+      - pnpm --filter @gu/pipeline test src/ingest/parser.test.ts
+      - pnpm -r typecheck
+    filesHint:
+      - packages/pipeline/src/ingest/parser.ts
+      - packages/pipeline/src/ingest/parser.test.ts
+      - docs/adrs/ADR-20260802-re-sourcing-commits.md
+    status: TODO
+    riskNotes:
+      - "Se nao houver campo fiel no payload novo, a metrica fica oficialmente 'indisponivel na janela >= 2025-11' — nao inventar fallback (regra 7)"
+      - "Pode vira bloqueio ao gate de cobertura de linguagem (GU-205); nao bloqueia L3-L12"
 
   # ================================================================
   # L2 — Resolucao de linguagem  [Squad Dados]
