@@ -477,7 +477,9 @@ tasks:
       - pnpm --filter @gu/pipeline test src/enrich/ranking.test.ts
     filesHint:
       - packages/pipeline/src/enrich/ranking.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-201
+    completedAt: "2026-08-05 12:00:00-03:00"
 
   - id: GU-202
     agent: data-engineer

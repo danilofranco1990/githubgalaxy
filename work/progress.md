@@ -20,7 +20,7 @@ Formato:
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
-| L2 — Linguagem | GU-201 a GU-205 | 1/5 | Dados |
+| L2 — Linguagem | GU-201 a GU-205 | 2/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
@@ -304,6 +304,29 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
 - Filtro testado localmente (`...[origin/main]` seleciona os 5 pacotes),
   frozen-lockfile provado com dep fantasma (ERR_PNPM_OUTDATED_LOCKFILE),
   actionlint 1.7.7: 0 erros.
+
+## GU-201 — Query de ranking de repos por peso de commits
+**Data:** 2026-08-05 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-201/
+
+- **MV `mv_repo_commits_monthly`** (por `(repo_id, month)`, `sum(push_distinct_size)`,
+  `argMaxState(repo_name)`) + **`packages/pipeline/src/enrich/ranking.ts`**: fila de
+  resolucao de linguagem paginada por cursor keyset `(commits DESC, repo_id DESC)`,
+  consumivel por worker (GU-204) sem servidor. Exclui repos ja em `repo_languages`;
+  varre em chunks com relatorio honesto. Compensacao do reparo (mv.ts) estendida
+  para a 4a MV.
+- **Arquitetura decidida por medicao** (nao opiniao): query direta events_raw = 9.2s
+  (~2min+ escalado), ranking 1 etapa com argMaxMerge = 51.2s (estoura 60s). Decisao:
+  **2 etapas** — ranking sem state (1.1s) + nomes por point lookup `repo_id IN` (278ms).
+  Pagina real 1.1s/0.57s. 12 testes novos; suite 460 verdes.
+- **Bug real do ClickHouse 24.8 pego na verificacao cruzada** (o fake unitario e
+  cego ao parser): alias homonimo da coluna (`sum(commits) AS commits`) faz o HAVING
+  resolver o agregado como agregado-dentro-de-agregado (Code 184). Fix: aliases
+  `commits_total/pushes_total` + HAVING com expressao literal sem parentese externo
+  — forma assertada no teste de shape e validada contra o servidor real.
+- **Nota honesta (ADR-20260802):** janela atual toda no formato novo — `commits=0`,
+  ranking pelo peso disponivel (desempate repo_id desc); o modulo nunca fabrica
+  contagem. Backfill manual do dev (~15min, 7.4M grupos) apenas para medir; em
+  producao o backfill alimenta a MV por ingestao (GU-1203).
 
 ---
 

@@ -1,0 +1,149 @@
+# GU-201 — Comandos de verificacao (2026-08-05, data-engineer)
+
+Todos os comandos rodaram na raiz do monorepo, Windows PowerShell 5.1.
+Bancos locais: ClickHouse 24.8.14.39 (docker universe-clickhouse, HTTP 8123),
+Postgres 16 (docker universe-postgres, host 5433 — o 5432 do host e um
+Postgres nativo do Windows, fora do docker).
+
+## 1. Preflight
+
+```bash
+Test-Path pnpm-workspace.yaml  # True
+Test-Path work/tasks.yaml      # True
+git status --porcelain         # (vazio)
+python -c "..."                # backlog OK - 77 tasks
+```
+
+## 2. Implementacao
+
+```bash
+infra/clickhouse/mv_repo_commits_monthly.sql    # deliverable
+packages/pipeline/src/enrich/ranking.ts         # deliverable
+packages/pipeline/src/enrich/ranking.test.ts    # 12 testes
+packages/pipeline/src/aggregate/mv.ts           # compensacao da 4a MV
+packages/pipeline/src/ingest/loader.test.ts     # CLEANUP_MV_SQL (4 MVs)
+packages/pipeline/src/ingest/orchestrator.test.ts # CLEANUP_MV_SQL (4 MVs)
+packages/pipeline/src/index.ts                  # export do ranking
+```
+
+## 3. Medicao que decidiu a arquitetura (ClickHouse real, 110M push events / 7.4M grupos)
+
+```bash
+# Query direta sobre events_raw (candidato 1) — 9.2s -> ~2min+ na base completa
+#   SELECT repo_id, sum(distinct_size) AS commits FROM events_raw
+#   WHERE event_type='PushEvent' AND month >= X GROUP BY repo_id
+#   ORDER BY commits DESC LIMIT 10000        # ms=9200
+
+# Ranking sobre a MV 1 etapa (candidato 2, com argMaxMerge) — 51.2s -> ESTOURA
+#   SELECT repo_id, sum(commits), sum(pushes), argMaxMerge(repo_name_state)
+#   FROM mv_repo_commits_monthly WHERE month >= 202408 GROUP BY repo_id
+#   ORDER BY commits DESC, repo_id DESC LIMIT 10000   # ms=51200
+
+# Ranking sem argMaxMerge — 3.7s  -> decisao: 2 etapas
+#   (mesma query sem argMaxMerge)                    # ms=3743
+```
+
+## 4. DDL aplicado no dev + backfill (so para medir; producao e GU-1203)
+
+```bash
+docker exec universe-clickhouse clickhouse-client --queries-file infra/clickhouse/mv_repo_commits_monthly.sql
+# IF NOT EXISTS — idempotente; aplicado 2x (exit 0)
+
+docker exec universe-clickhouse clickhouse-client --query "SHOW CREATE TABLE default.mv_repo_commits_monthly"
+# ENGINE = SummingMergeTree, ORDER BY (repo_id, month),
+# sum(push_distinct_size) AS commits, count() AS pushes,
+# argMaxState(repo_name, created_at), WHERE event_type = 'PushEvent'
+
+# Backfill manual (medicao): espelha a definicao da MV
+docker exec universe-clickhouse clickhouse-client --query "INSERT INTO default.mv_repo_commits_monthly SELECT repo_id, toYYYYMM(created_at) AS month, sum(push_distinct_size) AS commits, count() AS pushes, argMaxState(repo_name, created_at) AS repo_name_state FROM default.events_raw WHERE event_type='PushEvent' GROUP BY repo_id, month"
+# ~15min; 7.449.499 grupos, commits=0 (formato novo, ADR re-sourcing), pushes=110.728.567
+```
+
+## 5. Medicoes da leitura em 2 etapas (24.8 real, window monthStart=202408)
+
+```bash
+# Etapa 1 (ranking, sem state) — pagina 1 e pagina 2 (cursor keyset)
+# ms=1106 (pagina 1, 10000 linhas) | ms=7036 (pagina 2, cursor, 10000 linhas)
+
+# Etapa 2 (nomes) — point lookup por chave primaria
+# ms=278 (4 ids) | ms=152 (tuple-comparison, 10 linhas)
+
+# E2E do modulo real (tsx, client HTTP + PG) — paginas 1 e 2
+#   pagina1: 3 rows, scanned=10000, ms=1120
+#   pagina2: 3 rows, scanned=10000, ms=574  (cursor (0,1321046757))
+#   ids distintos entre paginas: 6/6 | nomes resolvidos: 6/6
+```
+
+## 6. Bug do 24.8 pego pela verificacao cruzada (HAVING)
+
+```bash
+# Forma que o teste de shape passou no fake e o CH real REJEITA:
+#   HAVING (sum(commits) < {cursorCommits:UInt64} OR (...)) -> Code: 184
+#   ILLEGAL_AGGREGATION "Aggregate function sum(commits) AS commits is found
+#   inside another aggregate function" — alias homonimo da coluna (commits) e
+#   parenteses em volta do agregado disparam o mesmo erro.
+# Forma validada (usada no modulo e assertada no teste de shape):
+#   HAVING sum(commits) < {cursorCommits:UInt64}
+#      OR (sum(commits) = {cursorCommits:UInt64} AND repo_id < {cursorRepoId:UInt32})
+#   aliases: sum(commits) AS commits_total, sum(pushes) AS pushes_total
+#   ms=7036 (pagina 2, parametros tipados UInt64/UInt32, HTTP) — exit 0
+```
+
+## 7. task.verify + suporte
+
+```bash
+pnpm --filter @gu/pipeline test src/enrich/ranking.test.ts
+#  Test Files  1 passed (1)
+#       Tests  12 passed (12)
+#   Duration  437ms
+
+pnpm --filter @gu/pipeline test src/aggregate/mv.test.ts    # 17/17 (GU-106 + 4a MV)
+pnpm --filter @gu/pipeline test src/ingest/loader.test.ts   # 8/8 (CLEANUP 4 MVs)
+pnpm --filter @gu/pipeline test src/ingest/orchestrator.test.ts # 21/21
+```
+
+## 8. Verificacao monorepo (nunca --filter sozinho)
+
+```bash
+pnpm -r typecheck
+# 5/5 pacotes — sem erros, exit 0
+
+pnpm -r test
+# packages/schema: 6 files, 307 passed
+# packages/pipeline: 11 files, 153 passed
+# exit 0  (460 testes verdes)
+
+pnpm lint
+# 5/5 pacotes — sem erros, exit 0
+
+# Nota: a 1a rodada de `pnpm -r test` falhou por timeout de socket no CH
+# (contencao pos-backfill de 15min); re-rodada limpa, 460/460 verdes.
+```
+
+## 9. Estado final dos bancos dev
+
+```bash
+docker exec universe-clickhouse clickhouse-client --query "SELECT (SELECT count() FROM default.events_raw) AS e, (SELECT count() FROM default.mv_dev_commits_monthly) AS c, (SELECT count() FROM default.mv_dev_language_monthly) AS l, (SELECT count() FROM default.mv_repo_stars) AS s, (SELECT count() FROM default.mv_repo_commits_monthly) AS rc"
+# 116935614  5782199  0  39542  7449499
+# (mv_repo_commits_monthly e a MV nova com o backfill de medicao; o restante
+#  sao os dados reais de 30d do dev + MVs das tasks anteriores)
+
+docker exec universe-postgres psql -U postgres -d universe -t -c "SELECT count(*) FROM repo_languages"
+# 0  (fila ainda nao consumida — worker e GU-204)
+```
+
+## 10. Estado do git
+
+```bash
+git status --short
+#  M packages/pipeline/src/aggregate/mv.test.ts
+#  M packages/pipeline/src/aggregate/mv.ts
+#  M packages/pipeline/src/enrich/ranking.test.ts   (novo)
+#  M packages/pipeline/src/enrich/ranking.ts        (novo)
+#  M packages/pipeline/src/index.ts
+#  M packages/pipeline/src/ingest/loader.test.ts
+#  M packages/pipeline/src/ingest/loader.ts
+#  M packages/pipeline/src/ingest/orchestrator.test.ts
+#  ?? infra/clickhouse/mv_repo_commits_monthly.sql
+#  (work/tasks.yaml e work/progress.md atualizados no fim do workflow)
+```
