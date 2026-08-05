@@ -1,0 +1,75 @@
+GU-109 — comandos executados e resultados resumidos
+====================================================
+Data: 2026-08-04 · Infra local: universe-clickhouse / universe-postgres / universe-minio UP.
+Nota: PGPORT=5433 (container mapeia 5432 interno -> host 5433; o servico nativo do Windows
+ocupa a 5432). Convencao documentada em infra/docker/.env.
+
+
+[1] pnpm -r typecheck
+    Resultado: 5/5 PASS (config, schema, pipeline, universe, apps/web).
+
+[2] pnpm lint
+    Resultado: 5/5 PASS.
+
+[3] pnpm --filter @gu/pipeline test src/ingest/parser.test.ts
+    Resultado: 40/40 PASS (6 novos de GU-109: sem distinct_size -> false; 0 real -> true;
+              positivo -> true; NaN/string -> false; nao-PushEvent -> null; payload ausente -> false).
+
+[4] pnpm -r test
+    packages/schema -> 307 passed (307)
+    packages/pipeline -> 139 passed (139)
+    Resultado: verde (flakiness conhecida de loader.test.ts sob carga paralela passou isolada).
+
+[5] pnpm pipeline ingest --window 1h
+    Resultado: FALHOU — CLI do GU-104 so aceita --window 24h|30d|full. Backlog desatualizado
+              (divergencia registrada na evidencia). Equivalente fiel usado em [6].
+
+[6] pnpm pipeline ingest --from 2026-08-03 --to 2026-08-03   (PGPORT=5433)
+    janela resolvida (--from/--to): 2026-08-03T00:00:00Z..2026-08-03T00:00:00Z (1 hora)
+    hora 2026-08-03-00: 162574 linhas em 2 batches (2801 filtradas, 0 malformadas, 0 duplicatas,
+      0 clamps de distinct_size, 154231 pushes, 154231 sem contagem);
+      AVISO: 154231 PushEvents sem payload.distinct_size (formato novo >= 2025-11) — metrica de
+      commits indisponivel para estes eventos (ADR-20260802, regra 7)
+    relatorio final (completo): 1 horas planejadas | 1 processadas | 0 puladas | 0 lacunas | 0
+      falhas | 162574 linhas inseridas | 28116 ms | lock adquirido e liberado
+    Resultado: exit 0. Prova do criterio 3 com arquivo real do formato novo.
+
+[7] docker exec -e PGPASSWORD=postgres universe-postgres psql -U postgres -d universe
+      -c "SELECT target,status,rows,pushes_total,pushes_without_count FROM pipeline_runs
+          WHERE target='2026-08-03-00';"
+    target        | status | rows   | pushes_total | pushes_without_count
+    2026-08-03-00 | done   | 162574 |       154231 |               154231
+    Resultado: checkpoint grava a cobertura real por hora.
+
+[8] docker exec -e PGPASSWORD=postgres universe-postgres psql -U postgres -d universe
+      -c "SELECT * FROM schema_migrations;"
+    001_initial.sql        | 2026-07-31 14:37:47
+    002_commit_coverage.sql | 2026-08-04 02:57:04
+    Resultado: migration 002 aplicada e registrada (runner forward-only do GU-203).
+
+[9] PGPORT=5433 npx tsx scripts/reingest-window.ts --from 2026-08-02 --to 2026-08-02
+    [reingest] hora ... ja processada (checkpoint done, ... linhas) — pulando  (x15)
+    [reingest] hora 2026-08-02-15..23: GAP (arquivo local ausente) — seguindo   (x9)
+    [reingest] resumo: 0 horas carregadas, 15 puladas (checkpoint done), 9 gaps, 0 linhas
+      inseridas, pushes=0, pushes sem contagem=0, duracao=0.2s
+    [reingest] mv_dev_totals nao existe neste banco — refresh de totais pulado
+    Resultado: re-carga idempotente (nao reescreve cobertura; gap e honesto). A re-carga real
+    da janela de 30d ja havia sido feita com o loader novo (110.728.074 pushes gravados).
+
+[10] PGPORT=5433 npx tsx -e "commitCoverageFromRuns(...)"  (cobertura real do Postgres)
+    {"window_start":"2026-07-03","window_end":"2026-08-03",
+     "pushes_with_commit_count":0,"pushes_without_commit_count":110882305,
+     "status":"unavailable"}
+    Resultado: consolida a janela dos 722 checkpoints 'done' (721 do GU-108 + 1 do [6]).
+
+[11] docker exec universe-clickhouse clickhouse-client -q
+     "SELECT sum(commits) FROM mv_dev_commits_monthly; SELECT count() FROM mv_dev_language_monthly;"
+    mv_dev_commits_monthly  -> 0
+    mv_dev_language_monthly  -> 0 linhas
+    Resultado: consistente com o oraculo independente — a fonte nao tem contagem
+    (154.231/154.231 na hora real), logo 0 a somar/disparar nas MVs. Mecanismo disso
+    provado no GU-108 (inserir distinct_size=5 dispara as MVs; 0 nao dispara language).
+
+Estado pos-verificacao (nao limpo de proposito — cenario re-sourcado):
+  pipeline_runs: 722 checkpoints 'done' com cobertura gravada.
+  events_raw / MVs: hora 2026-08-03-00 presente; commits permanecem 0 (fonte honesta).

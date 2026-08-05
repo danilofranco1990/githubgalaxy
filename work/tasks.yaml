@@ -437,6 +437,9 @@ tasks:
     agent: data-engineer
     title: "Re-sourcing da contagem de commits no formato novo do GH Archive (PushEvent sem size/distinct_size desde 2025-11)"
     dependsOn: [GU-108]
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-109
+    completedAt: 2026-08-04T00:00:00.000Z
     acceptance:
       - "Causa-raiz registrada: GH Archive removau payload.size e payload.distinct_size do PushEvent a partir de 2025-11 (evidence GU-108)"
       - "Definida fonte alternativa (ADR-20260802) para contar commits de pushes no formato novo — com exato satisfazendo metrica honesta (regra 7), sem chute"
@@ -452,7 +455,6 @@ tasks:
       - packages/pipeline/src/ingest/parser.ts
       - packages/pipeline/src/ingest/parser.test.ts
       - docs/adrs/ADR-20260802-re-sourcing-commits.md
-    status: TODO
     riskNotes:
       - "Se nao houver campo fiel no payload novo, a metrica fica oficialmente 'indisponivel na janela >= 2025-11' — nao inventar fallback (regra 7)"
       - "Pode vira bloqueio ao gate de cobertura de linguagem (GU-205); nao bloqueia L3-L12"

@@ -19,7 +19,7 @@ Formato:
 | Camada | Tasks | DONE | Squad |
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
-| L1 — Ingestao | GU-101 a GU-108 | 8/8 | Dados |
+| L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 1/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **17/75** (+2 DEFERRED) | |
+| **Total** | | **18/76** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,27 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-109 — Re-sourcing da contagem de commits no formato novo do GH Archive
+**Data:** 2026-08-04 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-109/
+
+- **Metrica de commits oficialmente INDISPONIVEL na janela do formato novo (>= 2025-11), nunca
+  inventada** (ADR-20260802 ACCEPTED, decisoes A/B/C do ADR). Parser marca `pushCommitCountKnown`
+  so no parse; `push_distinct_size` segue 0 no ClickHouse — schema e tile intactos.
+- **Cobertura vira mecanismo:** `pipeline_runs.pushes_total/pushes_without_count` (migration 002),
+  loader loga AVISO por hora com sem-contagem, e `meta.commit_coverage` **obrigatorio** no manifest
+  com `refineCommitCoverage` — manifest que declara 'complete' com janela sem contagem NAO passa
+  (regra 6 executavel, e nao documentacao).
+- **Re-carga sem download:** `scripts/reingest-window.ts` (ADR ponto 5) reinge os arquivos locais
+  da janela impactada com retomada/idempotencia do loader; `refreshDevTotals` se a MV existir.
+- **Divergecia do backlog registrada:** `pnpm pipeline ingest --window 1h` nao existe no CLI do
+  GU-104 (so 24h|30d|full); equivalente fiel `--from D --to D` (1 hora) executado.
+- **Verificado com dados reais:** hora 2026-08-03-00 (formato novo): 162.574 linhas, 154.231/154.231
+  pushes sem contagem + AVISO; checkpoint grava a cobertura; `commitCoverageFromRuns` real ->
+  janela 2026-07-03..08-03, 0 com / 110.882.305 sem, `unavailable`; MVs `sum(commits)=0`/`rows=0`
+  consistentes com o oraculo da fonte. Migration 002 no container. Suite 446 verdes (307+139).
+- **Flakiness registrada em GU-107 reapareceu** (loader.test.ts timeout 5042ms vs 5000ms sob carga
+  paralela) — passa isolada em 2,45s; nao e regressao do GU-109.
 
 ## GU-108 — Medicao de custo e volume real antes de liberar o backfill completo
 **Data:** 2026-08-02 · **Agent:** release-devops · **Evidencia:** docs/progress/github-universe/GU-108/
