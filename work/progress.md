@@ -20,7 +20,7 @@ Formato:
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
-| L2 — Linguagem | GU-201 a GU-205 | 2/5 | Dados |
+| L2 — Linguagem | GU-201 a GU-205 | 3/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
@@ -327,6 +327,30 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
   ranking pelo peso disponivel (desempate repo_id desc); o modulo nunca fabrica
   contagem. Backfill manual do dev (~15min, 7.4M grupos) apenas para medir; em
   producao o backfill alimenta a MV por ingestao (GU-1203).
+
+## GU-202 — Cliente GitHub App com rate limiting
+**Data:** 2026-08-05 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-202/
+
+- **`packages/pipeline/src/enrich/github-client.ts`**: `GitHubClient.getRepo(owner, repo)`
+  com autenticacao GitHub App — JWT RS256 (node:crypto, zero dependencia nova, sem
+  conversao DER) -> installation token com renovacao automatica (margem 10 min,
+  checada antes de CADA request). 404/451 sem retry (resolvido-sem-linguagem),
+  403/429 com backoff exp + full jitter (teto 60s), Retry-After respeitado,
+  MAX_RETRIES=5; 403 persistente devolve status como RESULTADO (GU-204 grava e o
+  repo nao volta a fila).
+- **`rate-limiter.ts`**: token bucket em processo recalibrado pelos headers
+  `x-ratelimit-limit/remaining/reset` (o limite e da conta, nao do processo) +
+  piso de seguranca 100. **DIVERGENCIA REGISTRADA**: acceptance pedia Redis
+  compartilhado entre replicas — ADR-20260728-hospedagem eliminou o Redis ("nao
+  ha API para limitar"); com decisao do owner, bucket em processo unico, sem
+  replicas (mesma linha do GU-007).
+- **Testes**: 20 novos (12 cliente + 8 limiter) com mock de API (200/403/404/451/
+  reset de janela) e relogio virtual — sem rede, sem sleeps reais. Assinatura do
+  JWT verificada com chave publica. `task.verify` 12/12; typecheck 5/5; lint 0
+  problemas; suite 480 verdes.
+- **`.env.example`**: secao GitHub App (APP_ID, INSTALLATION_ID, PRIVATE_KEY/_PATH,
+  RATE_LIMIT_PER_HOUR=15000, RATE_SAFETY_FLOOR=100). Desbloqueia GU-204 (worker
+  continuo: fila GU-201 + `getRepo` com rate limit honesto).
 
 ---
 

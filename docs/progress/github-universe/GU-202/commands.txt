@@ -1,0 +1,36 @@
+# GU-202 — comandos executados (2026-08-05)
+
+## Preflight
+pnpm --version                                   # 9.15.4
+node --version                                   # v22.16.0
+git status --short                               # clean (apos commit do GU-201)
+git log --oneline -3                             # cb9838f GU-201 feat + b77f6aa docs
+
+## Verificacao de pre-requisito (GU-007 DONE) e leitura de ADRs
+docs/adrs/INDEX.md, docs/adrs/ADR-20260728-hospedagem.md,
+docs/adrs/ADR-20260728-atribuicao-de-linguagem.md,
+docs/adrs/ADR-20260728-divisao-de-armazenamento.md
+
+## Implementacao (sem comandos — arquivos)
+packages/pipeline/src/enrich/rate-limiter.ts
+packages/pipeline/src/enrich/github-client.ts
+packages/pipeline/src/enrich/rate-limiter.test.ts
+packages/pipeline/src/enrich/github-client.test.ts
+packages/pipeline/src/index.ts (exports)
+.env.example (secao "GitHub App")
+
+## Verificacao
+pnpm --filter @gu/pipeline test src/enrich/github-client.test.ts
+#   Test Files  1 passed (1) | Tests  12 passed (12)     <- task.verify
+pnpm --filter @gu/pipeline test src/enrich/github-client.test.ts src/enrich/rate-limiter.test.ts
+#   Tests  20 passed (20)
+pnpm -r typecheck
+#   packages/config/schema/universe/pipeline + apps/web: Done (5/5)
+pnpm -r test
+#   schema: 307 passed | pipeline: 154 passed, 19 skipped (nao rodados: dependem de infra local)
+pnpm lint
+#   Todos os pacotes: Done, 0 errors
+
+## Bookkeeping
+work/tasks.yaml  # GU-202: status DONE, evidencePath, completedAt 2026-08-05
+work/progress.md # L2 2/5 -> 3/5

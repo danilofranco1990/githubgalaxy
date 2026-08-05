@@ -498,7 +498,9 @@ tasks:
     filesHint:
       - packages/pipeline/src/enrich/github-client.ts
       - packages/pipeline/src/enrich/rate-limiter.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-202
+    completedAt: 2026-08-05T12:00:00-03:00
     riskNotes:
       - "Estourar rate limit repetidamente pode gerar bloqueio da App. Piso de seguranca nao e opcional."
 
