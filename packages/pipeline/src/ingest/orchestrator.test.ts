@@ -720,11 +720,13 @@ describe.skipIf(!localServicesAvailable)('ingestWindow — integracao ClickHouse
     `toStartOfHour(created_at) <= toDateTime('2015-01-02 02:00:00', 'UTC') ` +
     `SETTINGS mutations_sync = 2`;
 
-  // GU-105/106: as MVs (default DB) nao enxergam DELETE leve — os inserts do
-  // teste disparam as MVs e o CLEANUP_SQL so limpa events_raw. Sem isso, cada
-  // run acumula grupos orfaos nas MVs do dev. Rodar ANTES do CLEANUP_SQL (o
-  // SELECT precisa ver os dados que vao ser apagados). Uma MV por dimensao de
-  // chave: commits/language por actor_id, stars por repo_id.
+  // GU-105/106/201: as MVs (default DB) nao enxergam DELETE leve — os inserts
+  // do teste disparam as MVs e o CLEANUP_SQL so limpa events_raw. Sem isso,
+  // cada run acumula grupos orfaos nas MVs do dev. Rodar ANTES do CLEANUP_SQL
+  // (o SELECT precisa ver os dados que vao ser apagados). Uma MV por dimensao
+  // de chave: commits/language por actor_id, stars/repo_commits por repo_id.
+  // O DELETE por repo_id cobre o grupo (repo_id, month) da MV mensal (a hora e
+  // contida em um unico mes — projecao segura, superset).
   const CLEANUP_MV_SQL: string[] = [
     `ALTER TABLE mv_dev_commits_monthly DELETE WHERE ` +
       `actor_id IN (SELECT DISTINCT actor_id FROM events_raw WHERE ` +
@@ -737,6 +739,11 @@ describe.skipIf(!localServicesAvailable)('ingestWindow — integracao ClickHouse
       `toStartOfHour(created_at) <= toDateTime('2015-01-02 02:00:00', 'UTC')) ` +
       `SETTINGS mutations_sync = 2`,
     `ALTER TABLE mv_repo_stars DELETE WHERE ` +
+      `repo_id IN (SELECT DISTINCT repo_id FROM events_raw WHERE ` +
+      `toStartOfHour(created_at) >= toDateTime('2015-01-01 00:00:00', 'UTC') AND ` +
+      `toStartOfHour(created_at) <= toDateTime('2015-01-02 02:00:00', 'UTC')) ` +
+      `SETTINGS mutations_sync = 2`,
+    `ALTER TABLE mv_repo_commits_monthly DELETE WHERE ` +
       `repo_id IN (SELECT DISTINCT repo_id FROM events_raw WHERE ` +
       `toStartOfHour(created_at) >= toDateTime('2015-01-01 00:00:00', 'UTC') AND ` +
       `toStartOfHour(created_at) <= toDateTime('2015-01-02 02:00:00', 'UTC')) ` +

@@ -1,12 +1,12 @@
 // Testes das materialized views derivadas de events_raw e da compensacao do
-// reparo do loader (GU-105 + GU-106).
+// reparo do loader (GU-105 + GU-106 + GU-201).
 //
 // Parte 1 — unit com client ClickHouse fake (sem rede): monthKey, o shape das
 //   queries da compensacao (DELETE dos grupos afetados + re-INSERT do agregado
-//   real) para as tres MVs — commits, language e stars — incluindo os casos
-//   MV ausente e hora sem eventos.
+//   real) para as quatro MVs — commits, language, stars e repo_commits —
+//   incluindo os casos MV ausente e hora sem eventos.
 // Parte 2 — integracao contra ClickHouse + Postgres locais (skipIf probe de
-//   2s): MV == agregacao direta (oraculo) para as tres MVs, atualizacao
+//   2s): MV == agregacao direta (oraculo) para as quatro MVs, atualizacao
 //   incremental a cada INSERT, login mais recente por grupo (rename), query
 //   de actor conhecido em < 1s, e o fluxo real de reparo do loader com
 //   compensacao automatica (incluindo o adversarial de stars duplicadas).
@@ -28,6 +28,7 @@ import {
   monthKey,
   MV_DEV_COMMITS_MONTHLY,
   MV_DEV_LANGUAGE_MONTHLY,
+  MV_REPO_COMMITS_MONTHLY,
   MV_REPO_STARS,
   REPAIRABLE_MVS,
 } from './mv.js';
@@ -37,6 +38,7 @@ const SCHEMA_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/schema.sql');
 const MV_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/mv_dev_commits_monthly.sql');
 const MV_LANGUAGE_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/mv_dev_language_monthly.sql');
 const MV_STARS_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/mv_repo_stars.sql');
+const MV_REPO_COMMITS_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/mv_repo_commits_monthly.sql');
 
 // Banco proprio para este arquivo (padrao dos testes de integracao de L1):
 // o vitest roda arquivos em paralelo e os outros usam nomes compartilhados.
@@ -222,7 +224,44 @@ describe('compensateRepairedHour — unit (client fake)', () => {
     expect(fake.commandParams[1]).toEqual({ ids: [50, 60] });
   });
 
-  it('todas as MVs: 6 comandos na ordem de REPAIRABLE_MVS, params por MV', async () => {
+  it('so mv_repo_commits_monthly: grupos (repo_id, month), espelha o WHERE da MV', async () => {
+    const fake = new FakeClickHouse();
+    fake.existingTables = [MV_REPO_COMMITS_MONTHLY];
+    fake.keysInHour = { actor_id: [101], repo_id: [50, 60] };
+    const result = await compensateRepairedHour(
+      fake as unknown as ClickHouseClient,
+      TEST_HOUR,
+      silentLog(),
+    );
+    expect(result).toEqual({
+      groupsByMv: { [MV_REPO_COMMITS_MONTHLY]: 2 },
+      mvsFound: [MV_REPO_COMMITS_MONTHLY],
+    });
+    expect(fake.commands).toHaveLength(2);
+
+    const [deleteSql, insertSql] = fake.commands;
+    // DELETE do grupo (repo_id, month) com mutations_sync = 2.
+    expect(deleteSql).toContain(`ALTER TABLE ${MV_REPO_COMMITS_MONTHLY} DELETE`);
+    expect(deleteSql).toContain('repo_id IN ({ids:Array(UInt32)})');
+    expect(deleteSql).toContain('month = {month:UInt32}');
+    expect(deleteSql).toContain('mutations_sync = 2');
+    // Re-INSERT de MES INTEIRO (o DELETE apaga o grupo e o re-INSERT recompoe
+    // do events_raw completo do mes — idempotente).
+    expect(insertSql).toContain(`INSERT INTO ${MV_REPO_COMMITS_MONTHLY}`);
+    expect(insertSql).toContain('sum(push_distinct_size) AS commits');
+    expect(insertSql).toContain('count() AS pushes');
+    expect(insertSql).toContain('argMaxState(repo_name, created_at) AS repo_name_state');
+    expect(insertSql).toContain('FROM events_raw');
+    expect(insertSql).toContain('GROUP BY repo_id, month');
+    // O re-INSERT espelha o WHERE da definicao da MV (event_type = 'PushEvent'
+    // — contrato GU-105/106): sem o filtro, repo so com WatchEvents ganharia
+    // linha falsa de commits 0.
+    expect(insertSql).toContain("event_type = 'PushEvent'");
+    expect(fake.commandParams[0]).toEqual({ ids: [50, 60], month: 202607 });
+    expect(fake.commandParams[1]).toEqual({ ids: [50, 60], month: 202607 });
+  });
+
+  it('todas as MVs: 8 comandos na ordem de REPAIRABLE_MVS, params por MV', async () => {
     const fake = new FakeClickHouse();
     fake.existingTables = [...REPAIRABLE_MVS];
     fake.keysInHour = { actor_id: [101], repo_id: [50] };
@@ -236,10 +275,11 @@ describe('compensateRepairedHour — unit (client fake)', () => {
         [MV_DEV_COMMITS_MONTHLY]: 1,
         [MV_DEV_LANGUAGE_MONTHLY]: 1,
         [MV_REPO_STARS]: 1,
+        [MV_REPO_COMMITS_MONTHLY]: 1,
       },
       mvsFound: [...REPAIRABLE_MVS],
     });
-    expect(fake.commands).toHaveLength(6);
+    expect(fake.commands).toHaveLength(8);
     expect(fake.commandParams).toEqual([
       { ids: [101], month: 202607 },
       { ids: [101], month: 202607 },
@@ -247,10 +287,12 @@ describe('compensateRepairedHour — unit (client fake)', () => {
       { ids: [101], month: 202607 },
       { ids: [50] },
       { ids: [50] },
+      { ids: [50], month: 202607 },
+      { ids: [50], month: 202607 },
     ]);
   });
 
-  it('hora sem push (so Watch/Fork): stars compensada, commits e language inalteradas', async () => {
+  it('hora sem push (so Watch/Fork): stars e repo_commits compensadas, commits e language inalteradas', async () => {
     const fake = new FakeClickHouse();
     fake.existingTables = [...REPAIRABLE_MVS];
     fake.keysInHour = { actor_id: [], repo_id: [50] };
@@ -265,12 +307,18 @@ describe('compensateRepairedHour — unit (client fake)', () => {
         [MV_DEV_COMMITS_MONTHLY]: 0,
         [MV_DEV_LANGUAGE_MONTHLY]: 0,
         [MV_REPO_STARS]: 1,
+        [MV_REPO_COMMITS_MONTHLY]: 1,
       },
       mvsFound: [...REPAIRABLE_MVS],
     });
-    expect(fake.commands).toHaveLength(2);
+    // repo_commits compensa pela chave da hora (repo 50) mesmo sem PushEvent
+    // na hora: o DELETE apaga o grupo (repo, month) e o re-INSERT recompoe o
+    // MES INTEIRO de events_raw (so PushEvent) — idempotente.
+    expect(fake.commands).toHaveLength(4);
     expect(fake.commands[0]).toContain(`ALTER TABLE ${MV_REPO_STARS} DELETE`);
     expect(fake.commandParams[0]).toEqual({ ids: [50] });
+    expect(fake.commands[2]).toContain(`ALTER TABLE ${MV_REPO_COMMITS_MONTHLY} DELETE`);
+    expect(fake.commandParams[2]).toEqual({ ids: [50], month: 202607 });
     expect(logged.some((m) => m.includes('sem eventos de push'))).toBe(true);
   });
 });
@@ -415,6 +463,51 @@ async function queryLanguage(ch: ClickHouseClient, sql: string): Promise<Normali
   }));
 }
 
+interface RepoCommitsRow {
+  repo_id: string | number;
+  month: string | number;
+  commits: string | number;
+  pushes: string | number;
+  repo_name: string;
+}
+
+interface NormalizedRepoCommits {
+  repo_id: number;
+  month: number;
+  commits: number;
+  pushes: number;
+  repo_name: string;
+}
+
+/** MV de commits por repo consolidada (sum no merge) — a fila de GU-201. */
+const MV_REPO_COMMITS_SQL =
+  `SELECT repo_id, month, sum(commits) AS commits, sum(pushes) AS pushes, ` +
+  `argMaxMerge(repo_name_state) AS repo_name ` +
+  `FROM mv_repo_commits_monthly GROUP BY repo_id, month ORDER BY repo_id, month`;
+
+/** Oráculo: agregacao direta sobre events_raw (a fonte da verdade). */
+const ORACLE_REPO_COMMITS_SQL =
+  `SELECT repo_id, toYYYYMM(created_at) AS month, ` +
+  `sum(push_distinct_size) AS commits, count() AS pushes, ` +
+  `argMax(repo_name, created_at) AS repo_name ` +
+  `FROM events_raw WHERE event_type = 'PushEvent' ` +
+  `GROUP BY repo_id, month ORDER BY repo_id, month`;
+
+async function queryRepoCommits(
+  ch: ClickHouseClient,
+  sql: string,
+): Promise<NormalizedRepoCommits[]> {
+  const result = await ch.query({ query: sql, format: 'JSONEachRow' });
+  const rows = await result.json<RepoCommitsRow>();
+  return rows.map((row) => ({
+    repo_id: Number(row.repo_id),
+    month: Number(row.month),
+    commits: Number(row.commits),
+    pushes: Number(row.pushes),
+    repo_name: row.repo_name,
+  }));
+}
+
 function eventRow(
   id: number,
   type: string,
@@ -485,7 +578,7 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
 
   beforeAll(async () => {
     // Postgres (checkpoint do loader, fluxo de reparo) + ClickHouse (MVs) em
-    // banco proprio. Os DDLs versionados (schema.sql + os 3 arquivos de MV)
+    // banco proprio. Os DDLs versionados (schema.sql + os 4 arquivos de MV)
     // sao lidos do repositorio e aplicados — isso tambem valida que os
     // arquivos aplicam limpos, do jeito que o compose roda.
     adminPool = new Pool({ ...pgConfigFromEnv(), database: 'postgres', max: 1 });
@@ -498,6 +591,7 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
     const mvSql = await readFile(MV_SQL_PATH, 'utf8');
     const mvLanguageSql = await readFile(MV_LANGUAGE_SQL_PATH, 'utf8');
     const mvStarsSql = await readFile(MV_STARS_SQL_PATH, 'utf8');
+    const mvRepoCommitsSql = await readFile(MV_REPO_COMMITS_SQL_PATH, 'utf8');
     const admin = createClient(clickhouseConfigFromEnv());
     await admin.command({ query: 'DROP DATABASE IF EXISTS universe_test_mv' });
     await admin.command({ query: 'CREATE DATABASE universe_test_mv' });
@@ -508,6 +602,7 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
     await ch.command({ query: mvSql });
     await ch.command({ query: mvLanguageSql });
     await ch.command({ query: mvStarsSql });
+    await ch.command({ query: mvRepoCommitsSql });
 
     tempDir = await mkdtemp(join(tmpdir(), 'gu-105-'));
   }, LONG_TIMEOUT_MS);
@@ -631,13 +726,14 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
       // Compensacao: apaga os grupos afetados e re-insere o agregado real.
       const logged: string[] = [];
       const result = await compensateRepairedHour(ch, hourOfEvent1, (m) => logged.push(m));
-      // A hora 2026-06-10-10 tem o actor 101 (push) e o repo 1 — as tres MVs
-      // existem no banco de teste, entao as tres sao tocadas.
+      // A hora 2026-06-10-10 tem o actor 101 (push) e o repo 1 — as quatro
+      // MVs existem no banco de teste, entao as quatro sao tocadas.
       expect(result).toEqual({
         groupsByMv: {
           [MV_DEV_COMMITS_MONTHLY]: 1,
           [MV_DEV_LANGUAGE_MONTHLY]: 1,
           [MV_REPO_STARS]: 1,
+          [MV_REPO_COMMITS_MONTHLY]: 1,
         },
         mvsFound: [...REPAIRABLE_MVS],
       });
@@ -800,6 +896,48 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
   );
 
   it(
+    'mv_repo_commits_monthly == agregacao direta: (repo_id, month), so PushEvent, nome via argMax',
+    async () => {
+      // Rename dentro do mes: o evento mais recente do repo 60 carrega outro
+      // nome — argMax(repo_name, created_at) deve vencer no grupo.
+      const renamedRow = {
+        ...eventRowWithRepo(61, 'PushEvent', 201, 'carla_rn', '2026-05-03 09:00:00', 2, 60),
+        repo_name: 'org/renamed-60',
+      };
+      await ch.insert({
+        table: 'events_raw',
+        values: [
+          // (repo 60, 202605) = 3 + 2 = 5 commits, 2 pushes
+          eventRowWithRepo(60, 'PushEvent', 201, 'carla', '2026-05-02 10:00:00', 3, 60),
+          renamedRow,
+          // (repo 61, 202605) = 7 commits, 1 push
+          eventRowWithRepo(62, 'PushEvent', 202, 'davi', '2026-05-15 08:00:00', 7, 61),
+          // (repo 62, 202606) = 4 commits, 1 push — virada de mes
+          eventRowWithRepo(63, 'PushEvent', 202, 'davi', '2026-06-05 08:00:00', 4, 62),
+          // WatchEvent no repo 63 — nao entra na MV (filtro event_type)
+          eventRowWithRepo(64, 'WatchEvent', 301, 'watcher', '2026-05-03 09:30:00', 0, 63),
+        ],
+        format: 'JSONEachRow',
+      });
+
+      const mv = await queryRepoCommits(ch, MV_REPO_COMMITS_SQL);
+      const oracle = await queryRepoCommits(ch, ORACLE_REPO_COMMITS_SQL);
+      expect(mv).toEqual(oracle);
+      // A MV acumula repos de outros testes do arquivo (GU-105: repos 1 e 6;
+      // GU-106: repos 10-56) — assercao por subconjunto dos repos deste teste.
+      const mine = mv.filter((row) => [60, 61, 62].includes(row.repo_id));
+      expect(mine).toEqual([
+        { repo_id: 60, month: 202605, commits: 5, pushes: 2, repo_name: 'org/renamed-60' },
+        { repo_id: 61, month: 202605, commits: 7, pushes: 1, repo_name: 'owner/repo_61' },
+        { repo_id: 62, month: 202606, commits: 4, pushes: 1, repo_name: 'owner/repo_62' },
+      ]);
+      // O WatchEvent do repo 63 nao gera grupo.
+      expect(mv.some((row) => row.repo_id === 63)).toBe(false);
+    },
+    LONG_TIMEOUT_MS,
+  );
+
+  it(
     'incremental a cada INSERT: stars e linguagem refletem sem operacao manual',
     async () => {
       await ch.insert({
@@ -859,7 +997,7 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
         starsOracleBefore.find((r) => r.repo_id === 10)?.stars,
       );
 
-      // Compensacao: recompoe os grupos da hora nas tres MVs presentes.
+      // Compensacao: recompoe os grupos da hora nas quatro MVs presentes.
       const logged: string[] = [];
       const result = await compensateRepairedHour(
         ch,
@@ -873,6 +1011,7 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
           [MV_DEV_COMMITS_MONTHLY]: 1,
           [MV_DEV_LANGUAGE_MONTHLY]: 1,
           [MV_REPO_STARS]: 1,
+          [MV_REPO_COMMITS_MONTHLY]: 1,
         },
         mvsFound: [...REPAIRABLE_MVS],
       });
@@ -883,11 +1022,13 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
       expect(after).toEqual(starsOracleAfter);
       expect(after.find((row) => row.repo_id === 10)).toEqual({ repo_id: 10, stars: 2, forks: 1 });
 
-      // Consistencia ampla: as tres MVs batem com o oraculo apos a reposicao.
+      // Consistencia ampla: as quatro MVs batem com o oraculo apos a reposicao.
       const language = await queryLanguage(ch, MV_LANGUAGE_SQL);
       expect(language).toEqual(await queryLanguage(ch, ORACLE_LANGUAGE_SQL));
       const groups = await queryGroups(ch, MV_GROUPS_SQL);
       expect(groups).toEqual(await queryGroups(ch, ORACLE_GROUPS_SQL));
+      const repoCommits = await queryRepoCommits(ch, MV_REPO_COMMITS_SQL);
+      expect(repoCommits).toEqual(await queryRepoCommits(ch, ORACLE_REPO_COMMITS_SQL));
     },
     LONG_TIMEOUT_MS,
   );

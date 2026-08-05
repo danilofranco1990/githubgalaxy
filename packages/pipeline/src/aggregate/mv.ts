@@ -1,9 +1,11 @@
 // Compensacao do reparo de hora do loader para as materialized views
-// derivadas de events_raw (GU-105 + GU-106):
+// derivadas de events_raw (GU-105 + GU-106 + GU-201):
 //
 //   mv_dev_commits_monthly   — commits por (actor_id, month)
 //   mv_dev_language_monthly  — commits por (actor_id, repo_id, month)
 //   mv_repo_stars            — stars/forks por repo_id
+//   mv_repo_commits_monthly  — commits/pushes por (repo_id, month) — a fila
+//                              de resolucao de linguagem (GU-201)
 //
 // As MVs sao incrementais: cada INSERT em events_raw dispara o bloco agregado
 // dos grupos tocados. Elas NAO enxergam DELETE leve — medido no ClickHouse
@@ -21,11 +23,11 @@
 // hora produz o mesmo resultado.
 //
 // Uma hora UTC e sempre contida em um unico mes (toYYYYMM e constante dentro
-// da hora), entao os grupos afetados sao (actor_id, monthKey(hour)) e
-// (actor_id, repo_id, monthKey(hour)); para mv_repo_stars o grupo e o repo
-// inteiro (a MV nao tem dimensao temporal). So as MVs presentes no banco sao
-// compensadas; MV ausente loga a nota honesta e segue (o loader nao depende
-// das MVs para funcionar).
+// da hora), entao os grupos afetados sao (actor_id, monthKey(hour)),
+// (actor_id, repo_id, monthKey(hour)) e (repo_id, monthKey(hour)); para
+// mv_repo_stars o grupo e o repo inteiro (a MV nao tem dimensao temporal).
+// So as MVs presentes no banco sao compensadas; MV ausente loga a nota honesta
+// e segue (o loader nao depende das MVs para funcionar).
 //
 // O re-INSERT de recomposicao espelha o WHERE da definicao de cada MV
 // (event_type): sem isso, um grupo tocado pela hora mas sem eventos do tipo da
@@ -42,12 +44,19 @@ export const MV_DEV_COMMITS_MONTHLY = 'mv_dev_commits_monthly';
 export const MV_DEV_LANGUAGE_MONTHLY = 'mv_dev_language_monthly';
 /** Nome da MV de stars/forks por repo. */
 export const MV_REPO_STARS = 'mv_repo_stars';
+/**
+ * Nome da MV de commits/pushes por (repo, mes) — a fila de resolucao de
+ * linguagem (GU-201): o ranking le esta MV (pre-agregada mensal) em vez de
+ * varrer events_raw, e a compensacao do reparo a mantem consistente.
+ */
+export const MV_REPO_COMMITS_MONTHLY = 'mv_repo_commits_monthly';
 
 /** Todas as MVs derivadas de events_raw que o reparo de hora deve recompor. */
 export const REPAIRABLE_MVS: readonly string[] = [
   MV_DEV_COMMITS_MONTHLY,
   MV_DEV_LANGUAGE_MONTHLY,
   MV_REPO_STARS,
+  MV_REPO_COMMITS_MONTHLY,
 ];
 
 export interface MvCompensationResult {
@@ -207,6 +216,41 @@ async function compensateOneMv(
       });
       log(
         `hora ${hourStart}: ${repoIds.length} grupos repo_id ` +
+          `recompostos na ${mv}`,
+      );
+      return repoIds.length;
+    }
+
+    case MV_REPO_COMMITS_MONTHLY: {
+      if (repoIds.length === 0) {
+        log(`hora ${hourStart}: sem repos tocados na hora — ${mv} inalterada`);
+        return 0;
+      }
+      // Grupo (repo_id, month), como MV_DEV_LANGUAGE_MONTHLY mas por chave de
+      // repo (chave estavel — repos renomeiam, sempre chavear por repo_id).
+      await clickhouse.command({
+        query:
+          `ALTER TABLE ${mv} DELETE ` +
+          `WHERE repo_id IN ({ids:Array(UInt32)}) AND month = {month:UInt32} ` +
+          `SETTINGS mutations_sync = 2`,
+        query_params: { ids: repoIds, month },
+      });
+      // Re-select de MES INTEIRO: o DELETE apaga o grupo e o re-INSERT
+      // recompoe do events_raw completo do mes — idempotente.
+      await clickhouse.command({
+        query:
+          `INSERT INTO ${mv} ` +
+          `SELECT repo_id, toYYYYMM(created_at) AS month, ` +
+          `sum(push_distinct_size) AS commits, count() AS pushes, ` +
+          `argMaxState(repo_name, created_at) AS repo_name_state ` +
+          `FROM events_raw ` +
+          `WHERE repo_id IN ({ids:Array(UInt32)}) AND toYYYYMM(created_at) = {month:UInt32} ` +
+          `AND event_type = 'PushEvent' ` +
+          `GROUP BY repo_id, month`,
+        query_params: { ids: repoIds, month },
+      });
+      log(
+        `hora ${hourStart}: ${repoIds.length} grupos (repo_id, month) ` +
           `recompostos na ${mv}`,
       );
       return repoIds.length;

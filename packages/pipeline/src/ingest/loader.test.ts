@@ -422,12 +422,14 @@ describe.skipIf(!localServicesAvailable)('loadHourFile — integracao ClickHouse
   let ch: ClickHouseClient;
   let tempDir = '';
 
-  // GU-105/106: este teste roda no ClickHouse DEFAULT (createClient sem
+  // GU-105/106/201: este teste roda no ClickHouse DEFAULT (createClient sem
   // database) e os inserts disparam as MVs derivadas de events_raw. O DELETE
   // leve nao propaga para elas (medido no 24.8) — sem limpar as MVs, cada run
   // acumula grupos orfaos no dev. Rodar ANTES do cleanup de events_raw (o
   // subselect precisa ver os dados). Uma MV por dimensao de chave: commits/
-  // language por actor_id, stars por repo_id.
+  // language por actor_id, stars por repo_id, repo_commits por repo_id. O
+  // DELETE por repo_id cobre o grupo (repo_id, month) da MV mensal — a hora e
+  // contida em um unico mes, entao e projecao segura (superset).
   const CLEANUP_MV_SQL: string[] = [
     `ALTER TABLE mv_dev_commits_monthly DELETE WHERE ` +
       `actor_id IN (SELECT DISTINCT actor_id FROM events_raw WHERE ` +
@@ -438,6 +440,10 @@ describe.skipIf(!localServicesAvailable)('loadHourFile — integracao ClickHouse
       `toStartOfHour(created_at) = toDateTime('${TEST_HOUR_SQL}', 'UTC')) ` +
       `SETTINGS mutations_sync = 2`,
     `ALTER TABLE mv_repo_stars DELETE WHERE ` +
+      `repo_id IN (SELECT DISTINCT repo_id FROM events_raw WHERE ` +
+      `toStartOfHour(created_at) = toDateTime('${TEST_HOUR_SQL}', 'UTC')) ` +
+      `SETTINGS mutations_sync = 2`,
+    `ALTER TABLE mv_repo_commits_monthly DELETE WHERE ` +
       `repo_id IN (SELECT DISTINCT repo_id FROM events_raw WHERE ` +
       `toStartOfHour(created_at) = toDateTime('${TEST_HOUR_SQL}', 'UTC')) ` +
       `SETTINGS mutations_sync = 2`,

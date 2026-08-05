@@ -12,9 +12,9 @@
 //      straggler entre arquivos (mesmo event_id em duas horas) e raro e
 //      aceito/documentado — o GH Archive publica cada evento uma unica vez.
 //      Apos re-inserir uma hora reparada, as MVs derivadas de events_raw
-//      (commits, language, stars) sao compensadas (compensateRepairedHour,
-//      GU-105/GU-106) — o DELETE leve do reparo nao propaga para materialized
-//      views no ClickHouse 24.8.
+//      (commits, language, stars, repo_commits) sao compensadas
+//      (compensateRepairedHour, GU-105/GU-106/GU-201) — o DELETE leve do
+//      reparo nao propaga para materialized views no ClickHouse 24.8.
 //   4. Stream .json.gz linha a linha (createReadStream -> createGunzip ->
 //      readline): nunca carrega o arquivo inteiro em memoria; o for await
 //      exerce backpressure natural sobre o pipe.
