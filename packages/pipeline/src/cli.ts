@@ -30,7 +30,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createClient } from '@clickhouse/client';
+import { createClient, type ClickHouseClient } from '@clickhouse/client';
 import { Pool } from 'pg';
 import { pgConfigFromEnv } from './db/migrate.js';
 import { GitHubClient, githubAppConfigFromEnv } from './enrich/github-client.js';
@@ -278,7 +278,10 @@ async function runCli(argv: readonly string[]): Promise<void> {
     return;
   }
   if (subcommand === 'coverage') {
-    await runCoverage(argv.slice(1));
+    await runCoverage(argv.slice(1), {
+      clickhouse: createClient(clickhouseConfigFromEnv()),
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
     return;
   }
   if (subcommand === 'resolve-language') {
@@ -381,22 +384,38 @@ export function parseCoverageArgs(argv: readonly string[]): ParsedCoverageArgs {
  * Relatorio de cobertura de linguagem (GU-205). Calcula a metrica, persiste o
  * historico e — com --gate — aborta (exit 1) com erro claro se o universo nao
  * pode ser publicado honestamente (mesmo assert que o build-universe reusa).
+ *
+ * Dependencias injetaveis (follow-up ALTO do verify de GU-205, mutacao M10):
+ * o teste de gate precisa do caminho CLI inteiro sem tocar bancos reais —
+ * `clickhouse`/`pool` sao os fakes e `setExitCode` captura o exit code em vez
+ * de setar `process.exitCode`. Defaults preservam o comportamento do processo.
  */
-async function runCoverage(argv: readonly string[]): Promise<void> {
+export interface RunCoverageDeps {
+  clickhouse: ClickHouseClient;
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  err?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+export async function runCoverage(argv: readonly string[], deps: RunCoverageDeps): Promise<void> {
   const args = parseCoverageArgs(argv);
-  const log = (message: string): void => console.log(`[coverage] ${message}`);
-  const pool = new Pool({ ...pgConfigFromEnv(), max: 4 });
-  const clickhouse = createClient(clickhouseConfigFromEnv());
+  const log = deps.log ?? ((message: string): void => console.log(`[coverage] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const err = deps.err ?? ((message: string): void => console.error(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { clickhouse, pool } = deps;
   try {
     let report: LanguageCoverageReport;
     try {
       report = await computeLanguageCoverage({ clickhouse, pool, log });
     } catch (error) {
       log(`falha ao calcular: ${error instanceof Error ? error.message : String(error)}`);
-      process.exitCode = 1;
+      setExitCode(1);
       return;
     }
-    console.log(formatCoverageReport(report));
+    out(formatCoverageReport(report));
     try {
       await recordLanguageCoverage(pool, report);
       log('historico persistido');
@@ -406,10 +425,10 @@ async function runCoverage(argv: readonly string[]): Promise<void> {
     if (args.gate) {
       try {
         assertLanguageCoverageGate(report, { thresholdPct: args.thresholdPct });
-        console.log(`gate PASS: coverage >= ${args.thresholdPct}% com metrica complete`);
+        out(`gate PASS: coverage >= ${args.thresholdPct}% com metrica complete`);
       } catch (error) {
-        console.error(`gate: ${error instanceof CoverageGateError ? error.message : String(error)}`);
-        process.exitCode = 1;
+        err(`gate: ${error instanceof CoverageGateError ? error.message : String(error)}`);
+        setExitCode(1);
       }
     }
   } finally {

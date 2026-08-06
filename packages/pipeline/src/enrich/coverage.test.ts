@@ -24,7 +24,7 @@
 
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseCoverageArgs } from '../cli.js';
+import { parseCoverageArgs, runCoverage, type RunCoverageDeps } from '../cli.js';
 import { defaultMigrationsDir, pgConfigFromEnv, runMigrations } from '../db/migrate.js';
 import {
   DEFAULT_COVERAGE_THRESHOLD_PCT,
@@ -42,6 +42,8 @@ import {
 
 class FakeClickHouse {
   calls: Array<{ query: string; params: Record<string, unknown> }> = [];
+  /** Simula o ClickHouse fora do ar: toda query rejeita. */
+  failQueries = false;
   /** repo_id -> soma do chunk (respondida para o id quando na lista IN). */
   private readonly repoSums: Map<number, { commits: number; pushes: number }>;
   private readonly totals: { commits: number; pushes: number };
@@ -56,6 +58,9 @@ class FakeClickHouse {
     query_params?: Record<string, unknown>;
   }): Promise<{ json: <T>() => Promise<T[]> }> {
     this.calls.push({ query: opts.query, params: opts.query_params ?? {} });
+    if (this.failQueries) {
+      throw new Error('ClickHouse fora do ar: connection refused');
+    }
     let rows: unknown[];
     if (opts.query.includes('sum(commits) AS commits_total')) {
       rows = [{ commits_total: String(this.totals.commits), pushes_total: String(this.totals.pushes) }];
@@ -72,6 +77,9 @@ class FakeClickHouse {
     }
     return { json: async <T>() => rows as T[] };
   }
+
+  /** runCoverage encerra o client no finally. */
+  close(): void {}
 }
 
 interface ResolvedRepoRow {
@@ -111,6 +119,9 @@ class FakePool {
     }
     throw new Error(`sql inesperada no fake: ${sql}`);
   }
+
+  /** runCoverage encerra o pool no finally. */
+  async end(): Promise<void> {}
 }
 
 function completeMetric(): PipelineRunsAggRow {
@@ -375,6 +386,130 @@ describe('formatCoverageReport', () => {
     const text = formatCoverageReport(fakeReport({ coverage_pct: null, commits_total: 0 }));
     expect(text).toContain('INDISPONIVEL');
     expect(text).not.toContain('0%');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #3/#5 — fiacao do gate no CLI (follow-up ALTO do verify: mutacao M10 —
+// trocar `setExitCode(1)` por `setExitCode(0)` no catch do gate nao tinha
+// nenhum teste para morrer). runCoverage roda com fakes + sink de exit code;
+// sem bancos reais, sem processo.
+// ---------------------------------------------------------------------------
+
+function makeRunCoverageDeps(
+  clickhouse: FakeClickHouse,
+  pool: FakePool,
+): { deps: RunCoverageDeps; exitCodes: number[]; stdout: string[]; stderr: string[]; logs: string[] } {
+  const exitCodes: number[] = [];
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const logs: string[] = [];
+  return {
+    deps: {
+      clickhouse: clickhouse as unknown as RunCoverageDeps['clickhouse'],
+      pool: pool as unknown as RunCoverageDeps['pool'],
+      log: (message) => logs.push(message),
+      out: (message) => stdout.push(message),
+      err: (message) => stderr.push(message),
+      setExitCode: (code) => exitCodes.push(code),
+    },
+    exitCodes,
+    stdout,
+    stderr,
+    logs,
+  };
+}
+
+describe('runCoverage — fiacao do gate e do exit code (M10)', () => {
+  it('#5 gate REPROVADO (coverage 80% < 85%): setExitCode(1) e mensagem de erro clara', async () => {
+    const { deps, exitCodes, stderr } = makeRunCoverageDeps(
+      new FakeClickHouse(
+        { commits: 100, pushes: 300 },
+        [
+          { repo_id: 1, commits: 80, pushes: 240 },
+          { repo_id: 2, commits: 20, pushes: 60 },
+        ],
+      ),
+      new FakePool([{ repo_id: '1', language: 'TypeScript' }], completeMetric()),
+    );
+    await runCoverage(['--gate'], deps);
+    expect(exitCodes).toEqual([1]);
+    expect(stderr.join('\n')).toContain('REPROVADO');
+    expect(stderr.join('\n')).toContain('80.00%');
+    expect(stderr.join('\n')).toContain('85%');
+  });
+
+  it('#6 gate PASS (coverage 90% >= 85%): sem exit code e com a linha de PASS', async () => {
+    const { deps, exitCodes, stdout } = makeRunCoverageDeps(
+      new FakeClickHouse(
+        { commits: 100, pushes: 300 },
+        [
+          { repo_id: 1, commits: 90, pushes: 270 },
+          { repo_id: 2, commits: 10, pushes: 30 },
+        ],
+      ),
+      new FakePool([{ repo_id: '1', language: 'TypeScript' }], completeMetric()),
+    );
+    await runCoverage(['--gate'], deps);
+    expect(exitCodes).toEqual([]);
+    expect(stdout.join('\n')).toContain('gate PASS: coverage >= 85%');
+  });
+
+  it('#5 metrica de commits unavailable: NAO VERIFICADO com exit 1, sem chegar ao limiar', async () => {
+    const { deps, exitCodes, stderr } = makeRunCoverageDeps(
+      new FakeClickHouse({ commits: 0, pushes: 50 }, []),
+      new FakePool([], {
+        pushes_total: '100',
+        pushes_without_count: '100',
+        min_target: '2026-07-03-00',
+        max_target: '2026-08-03-00',
+      }),
+    );
+    await runCoverage(['--gate'], deps);
+    expect(exitCodes).toEqual([1]);
+    expect(stderr.join('\n')).toContain('NAO VERIFICADO');
+  });
+
+  it('sem --gate: reporta e persiste sem abortar (exit code intocado)', async () => {
+    const { deps, exitCodes, stdout } = makeRunCoverageDeps(
+      new FakeClickHouse(
+        { commits: 100, pushes: 300 },
+        [{ repo_id: 1, commits: 80, pushes: 240 }],
+      ),
+      new FakePool([{ repo_id: '1', language: 'TypeScript' }], completeMetric()),
+    );
+    await runCoverage([], deps);
+    expect(exitCodes).toEqual([]);
+    expect(stdout.join('\n')).toContain('80.00%');
+  });
+
+  it('limiar configuravel --threshold 90: coverage 85% fica REPROVADO', async () => {
+    const { deps, exitCodes, stderr } = makeRunCoverageDeps(
+      new FakeClickHouse(
+        { commits: 100, pushes: 300 },
+        [
+          { repo_id: 1, commits: 85, pushes: 255 },
+          { repo_id: 2, commits: 15, pushes: 45 },
+        ],
+      ),
+      new FakePool([{ repo_id: '1', language: 'TypeScript' }], completeMetric()),
+    );
+    await runCoverage(['--gate', '--threshold', '90'], deps);
+    expect(exitCodes).toEqual([1]);
+    expect(stderr.join('\n')).toContain('85.00%');
+    expect(stderr.join('\n')).toContain('90%');
+  });
+
+  it('falha ao calcular (ClickHouse fora): exit 1 com erro claro, sem gate', async () => {
+    const failing = new FakeClickHouse({ commits: 100, pushes: 300 }, []);
+    failing.failQueries = true;
+    const { deps, exitCodes, logs } = makeRunCoverageDeps(
+      failing,
+      new FakePool([], completeMetric()),
+    );
+    await runCoverage(['--gate'], deps);
+    expect(exitCodes).toEqual([1]);
+    expect(logs.join('\n')).toContain('falha ao calcular');
   });
 });
 
