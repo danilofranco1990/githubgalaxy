@@ -20,7 +20,7 @@ Formato:
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
-| L2 — Linguagem | GU-201 a GU-205 | 3/5 | Dados |
+| L2 — Linguagem | GU-201 a GU-205 | 4/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **18/76** (+2 DEFERRED) | |
+| **Total** | | **19/76** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -351,6 +351,34 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
 - **`.env.example`**: secao GitHub App (APP_ID, INSTALLATION_ID, PRIVATE_KEY/_PATH,
   RATE_LIMIT_PER_HOUR=15000, RATE_SAFETY_FLOOR=100). Desbloqueia GU-204 (worker
   continuo: fila GU-201 + `getRepo` com rate limit honesto).
+
+## GU-204 — Worker continuo de resolucao de linguagem
+**Data:** 2026-08-05 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-204/
+
+- **`language-worker.ts`**: `LanguageWorker` (Fase 2 do ADR-atribuicao) com
+  `runOnce`/`runForever` (poll 60s quando a fila esvazia; AbortSignal =
+  graceful shutdown, Ctrl+C para). Consome a fila de GU-201 em ordem de peso,
+  chama `getRepo` (GU-202), grava em `repo_languages` via
+  `PostgresRepoLanguageStore` (upsert ON CONFLICT repo_id). 404/451/403/429/5xx
+  -> `language=NULL` (resolvido-sem-linguagem, nunca volta a fila).
+- **Posicao = Postgres, nao memoria:** cursor avanca SO apos a pagina inteira;
+  falha/upsert aborta a passada (restart re-varre, ranking pula resolvidos).
+  Nome malformado na fila vira erro conteavel, nunca resolucao inventada.
+- **Metricas (#5)** via `metricsSnapshot`: resolvidos, taxa/hora, byStatus,
+  fila (amostra honesta) e erros — log periodico na CLI. **CLI**
+  `resolve-language [--once|--poll-ms|--page-size|--metrics-ms]`, sem servidor
+  nem Redis (ADR-hospedagem).
+- **Bug real da sessao**: teste de integracao #7 nascia/dropava `universe_test`
+  (copy-paste do migrate.test.ts, o banco que o proprio arquivo manda nao
+  tocar) mas o pool conectava em `universe_test_worker` — 3D000. Corrigido
+  para `${TEST_DATABASE}`; o erro estava em teste, nao em codigo.
+- **Integracao real (#7)**: 1000 repos via GitHubClient real (chave RSA em
+  memoria, API mockada no fetch): 40x 404, 403 Retry-After (0 e 1), 960x 200;
+  `byStatus {'200':960,'404':40}`; worker2 no mesmo Postgres reprocessa ZERO.
+- `task.verify` 17/17 PASS (12 worker + 5 parse do CLI); `pnpm -r typecheck`
+  5/5; `pnpm lint` limpo; `pnpm -r test` 497 verdes (schema 307 + pipeline
+  190). Flakiness pre-existente de loader.test.ts sob carga paralela
+  reapareceu e sumiu em rodada limpa (nao e regressao).
 
 ---
 

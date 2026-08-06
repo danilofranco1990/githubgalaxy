@@ -544,7 +544,9 @@ tasks:
       - pnpm --filter @gu/pipeline test src/enrich/language-worker.test.ts
     filesHint:
       - packages/pipeline/src/enrich/language-worker.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-204
+    completedAt: 2026-08-05T12:00:00-03:00
 
   - id: GU-205
     agent: data-engineer
