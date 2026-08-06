@@ -1,11 +1,13 @@
-// CLI de subcomandos do pipeline (GU-104, GU-108).
+// CLI de subcomandos do pipeline (GU-104, GU-108, GU-204).
 //
 //   pnpm pipeline ingest [--from AAAA-MM-DD] [--to AAAA-MM-DD]
 //                        [--window 24h | 30d | full] [--since-last] [--dry-run]
 //   pnpm pipeline stats --report
+//   pnpm pipeline resolve-language [--once] [--poll-ms N] [--page-size N]
+//                                  [--metrics-ms N]
 //
 // Decisoes:
-// * Subcomando obrigatorio ('ingest' | 'stats'): 'stats' mede o que o gate
+// * Subcomando obrigatorio ('ingest' | 'stats' | 'resolve-language'): 'stats' mede o que o gate
 //   financeiro (GU-108) precisa — bytes baixados, disco real no ClickHouse
 //   apos merges, parede de tempo de carga e taxa de eventos/s.
 // * Prioridade da janela: --from/--to > --since-last > --window > GU_ENV.
@@ -30,6 +32,13 @@ import { fileURLToPath } from 'node:url';
 import { createClient } from '@clickhouse/client';
 import { Pool } from 'pg';
 import { pgConfigFromEnv } from './db/migrate.js';
+import { GitHubClient, githubAppConfigFromEnv } from './enrich/github-client.js';
+import {
+  LanguageWorker,
+  PostgresRepoLanguageStore,
+  type WorkerMetricsSnapshot,
+} from './enrich/language-worker.js';
+import { listRepoRankingPage } from './enrich/ranking.js';
 import { GhArchiveDownloader } from './ingest/downloader.js';
 import { clickhouseConfigFromEnv } from './ingest/loader.js';
 import { collectStats, formatStatsReport, parseStatsArgs } from './ingest/stats.js';
@@ -258,9 +267,14 @@ async function runCli(argv: readonly string[]): Promise<void> {
     await runStats(argv.slice(1));
     return;
   }
+  if (subcommand === 'resolve-language') {
+    await runResolveLanguage(argv.slice(1));
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
-      `subcomando desconhecido: ${JSON.stringify(subcommand)} (esperado 'ingest' | 'stats')`,
+      `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
+        `(esperado 'ingest' | 'stats' | 'resolve-language')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -310,6 +324,122 @@ async function runStats(argv: readonly string[]): Promise<void> {
     const report = await collectStats(clickhouse, pool, resolveDataDir());
     console.log(formatStatsReport(report));
   } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+export interface ParsedResolveLanguageArgs {
+  once: boolean;
+  pollMs: number;
+  pageSize: number;
+  metricsMs: number;
+}
+
+export const DEFAULT_POLL_IDLE_MS = 60_000;
+export const DEFAULT_METRICS_MS = 60_000;
+
+/** Parse puro de resolve-language (unit-testavel sem spawn). */
+export function parseResolveLanguageArgs(argv: readonly string[]): ParsedResolveLanguageArgs {
+  const args: ParsedResolveLanguageArgs = {
+    once: false,
+    pollMs: DEFAULT_POLL_IDLE_MS,
+    pageSize: 1000,
+    metricsMs: DEFAULT_METRICS_MS,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--once':
+        args.once = true;
+        break;
+      case '--poll-ms': {
+        args.pollMs = parsePositiveInt('--poll-ms', value);
+        i += 1;
+        break;
+      }
+      case '--page-size': {
+        args.pageSize = parsePositiveInt('--page-size', value);
+        i += 1;
+        break;
+      }
+      case '--metrics-ms': {
+        args.metricsMs = parsePositiveInt('--metrics-ms', value);
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+function parsePositiveInt(flag: string, value: string | undefined): number {
+  if (value === undefined) {
+    throw new RangeError(`${flag} exige um valor inteiro positivo`);
+  }
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new RangeError(`${flag} deve ser inteiro positivo, recebido: ${JSON.stringify(value)}`);
+  }
+  return parsed;
+}
+
+/** Linha de metricas do worker (criterio #5 — expostas no log, sem servidor). */
+function formatWorkerMetrics(metrics: WorkerMetricsSnapshot): string {
+  const statuses = Object.entries(metrics.byStatus)
+    .map(([status, count]) => `${status}:${count}`)
+    .join(' ');
+  return (
+    `resolvidos=${metrics.reposResolvedTotal} taxa=${metrics.ratePerHour.toFixed(1)}/h ` +
+    `fila(ultima pagina)=${metrics.queueSize} paginas=${metrics.pages} erros=${metrics.errors}` +
+    (Object.keys(metrics.byStatus).length > 0 ? ` statuses={${statuses}}` : '') +
+    (metrics.queueExhausted ? ' fila=exausta' : '')
+  );
+}
+
+/** Worker continuo de resolucao de linguagem (GU-204) — so sai por erro fatal ou Ctrl+C. */
+async function runResolveLanguage(argv: readonly string[]): Promise<void> {
+  const args = parseResolveLanguageArgs(argv);
+  const log = (message: string): void => console.log(`[resolve-language] ${message}`);
+  const pool = new Pool({ ...pgConfigFromEnv(), max: 4 });
+  const clickhouse = createClient(clickhouseConfigFromEnv());
+  const abort = new AbortController();
+  const onSignal = (): void => abort.abort();
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+  let metricsTimer: NodeJS.Timeout | undefined;
+  try {
+    const worker = new LanguageWorker({
+      ranking: (cursor) =>
+        listRepoRankingPage({ clickhouse, pool, cursor, pageSize: args.pageSize, log }),
+      client: new GitHubClient({ config: githubAppConfigFromEnv(), log }),
+      store: new PostgresRepoLanguageStore(pool),
+      log,
+    });
+    metricsTimer = setInterval(() => {
+      log(`metricas ${formatWorkerMetrics(worker.metricsSnapshot())}`);
+    }, args.metricsMs);
+    metricsTimer.unref();
+
+    if (args.once) {
+      log('passada unica iniciada');
+      await worker.runOnce(abort.signal);
+      log(`passada unica concluida: ${formatWorkerMetrics(worker.metricsSnapshot())}`);
+      return;
+    }
+
+    log(`worker iniciado (poll ${args.pollMs}ms, page ${args.pageSize}) — Ctrl+C para parar`);
+    await worker.runForever(abort.signal, args.pollMs);
+    log(`encerrado (graceful): ${formatWorkerMetrics(worker.metricsSnapshot())}`);
+  } finally {
+    if (metricsTimer !== undefined) {
+      clearInterval(metricsTimer);
+    }
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
     await pool.end();
     clickhouse.close();
   }
