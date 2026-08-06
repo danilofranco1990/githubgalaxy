@@ -20,7 +20,7 @@ Formato:
 |--------|-------|------|-------|
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
-| L2 — Linguagem | GU-201 a GU-205 | 4/5 | Dados |
+| L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **19/76** (+2 DEFERRED) | |
+| **Total** | | **20/76** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -51,6 +51,51 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 | GU-1102 — broadcaster WebSocket | Exige processo de longa duracao (Durable Objects, plano pago) |
 
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
+
+---
+
+## GU-205 — Metrica language_coverage_pct e gate de release
+**Data:** 2026-08-06 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-205/
+
+- **`computeLanguageCoverage`** (coverage.ts): razão commits resolvidos / totais na
+  janela de 24 meses (o critério de cobertura do ADR-atribuição), cruza MV do
+  ClickHouse com `repo_languages` do Postgres em chunks `repo_id IN (...)` (nada
+  amostrado). Breakdown por linguagem + `formatCoverageReport`. CLI
+  `pnpm pipeline coverage [--gate|--threshold]`, histórico em
+  `language_coverage_history` (migration 003, JSONB). Status da metrica vem de
+  `commitCoverageFromRuns` do GU-109.
+- **Gate mais restritivo que o acceptance, citando ADR:** alem de `coverage < 85%`
+  (limiar configuravel), aborta NAO VERIFICADO quando a metrica de commits vem
+  'partial'/'unavailable' (ADR-20260802 — nunca "85% maquiado").
+  `assertLanguageCoverageGate` e funcao pura reusavel (build-universe GU-605
+  chama antes de publicar).
+- **Nota ambiental:** janela dev 100% formato novo → relatorio real rodou
+  "INDISPONIVEL" (nao 0%), exit 0, historico persistido; `--gate` saiu exit 1
+  "NAO VERIFICADO". `repo_languages` dev vazia (worker nunca ligado ao GitHub).
+- `task.verify`: 20/20 PASS (coverage.test.ts, incl. integracao Postgres real com
+  migrations 001-003); `pnpm -r typecheck` 5/5, `pnpm lint` 5/5, `pnpm -r test`
+  517 (schema 307 + pipeline 210). Suite 497→517 = +20 (GU-205). Batch de testes
+  ClickHouse flaky sob paralelismo (pre-existente, passa isolado).
+
+**Verify:** `PASS-COM-LACUNA 6/6` · 2026-08-06 · `docs/progress/github-universe/GU-205/verify.md`
+- Implementacao ja existia em HEAD (commit 02bbe3a) sem evidencia nem status —
+  este verify e a fechadura que faltava. **9 mutacoes morreram** (comparacao do
+  limiar, razao invertida, NaN/null, inversao do requisito de metrica completa,
+  threshold fora de 0..100, soma por linguagem trocada, chunk IN truncado, ordem
+  do breakdown, tabela de persistencia renomeada). **M10 — fiacao do exit code do
+  gate no CLI — SOBREVIVEU**: nao ha teste automatizado do caminho de aborto do
+  `runCoverage`. FOLLOWUP prazo=GU-605 sev=ALTO.
+- **Follow-up ALTO RESOLVIDO (mesma data)**: `runCoverage` extraido com deps
+  injetaveis (`RunCoverageDeps`: clickhouse, pool, log/out/err, `setExitCode`);
+  `runCli` injeta os reais, comportamento do processo inalterado. 6 testes novos
+  em coverage.test.ts (20→26) com fakes + sink de exit code: gate REPROVADO exit 1,
+  PASS sem exit, NAO VERIFICADO exit 1, sem --gate nao aborta, --threshold 90, e
+  ClickHouse fora exit 1. Mutacao M10 re-aplicada → **3 testes falham** (M10 morta).
+  CLI real pos-refactor: `coverage` exit 0, `--gate` exit 1. Verify.md sec. 11.
+- Migracao 003 nao estava aplicada no dev DB antes do verify (commit criou o
+  arquivo; o banco dev nao acompanhou) — aplicada durante a verificacao.
+- ⚠️ Verify rodou na mesma sessao que comecou o execute-task (preflight so).
+  Veredicto tratado como suspeito por default.
 
 ---
 

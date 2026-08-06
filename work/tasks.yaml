@@ -564,9 +564,13 @@ tasks:
       - pnpm pipeline coverage
     filesHint:
       - packages/pipeline/src/enrich/coverage.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-205
+    completedAt: 2026-08-06T06:30:00-03:00
     riskNotes:
       - "R-04: sem esse gate, o universo pode ir ao ar majoritariamente cinza sem ninguem perceber antes dos usuarios"
+      - "VERIFY (2026-08-06): implementacao ja existia em HEAD (commit 02bbe3a) com a task ainda TODO e sem evidencia. VERDITO PASS-COM-LACUNA 6/6: 9 mutacoes mortas, 1 sobreviveu (fiacao do exit code do gate no CLI — FOLLOWUP prazo=GU-605 sev=ALTO). Batch de testes ClickHouse flaky sob paralelismo (pre-existente, passa isolado)."
+      - "FOLLOWUP ALTO RESOLVIDO (2026-08-06): runCoverage extraido com deps injetaveis (RunCoverageDeps: clickhouse, pool, log/out/err, setExitCode) + 6 testes novos em coverage.test.ts (20->26). Mutacao M10 (exitCode 0 no catch do gate) re-aplicada: 3 testes falham. CLI real pos-refactor: coverage exit 0, --gate exit 1. Detalhes em docs/progress/github-universe/GU-205/verify.md sec. 11."
 
   # ================================================================
   # L3 — Agregacao ClickHouse -> Postgres  [Squad Dados]
