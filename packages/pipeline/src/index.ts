@@ -1,6 +1,7 @@
 export * from './aggregate/coverage.js';
 export * from './aggregate/mv.js';
 export * from './aggregate/totals.js';
+export * from './enrich/coverage.js';
 export * from './enrich/ranking.js';
 export * from './enrich/github-client.js';
 export * from './enrich/language-worker.js';

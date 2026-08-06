@@ -1,13 +1,14 @@
-// CLI de subcomandos do pipeline (GU-104, GU-108, GU-204).
+// CLI de subcomandos do pipeline (GU-104, GU-108, GU-204, GU-205).
 //
 //   pnpm pipeline ingest [--from AAAA-MM-DD] [--to AAAA-MM-DD]
 //                        [--window 24h | 30d | full] [--since-last] [--dry-run]
 //   pnpm pipeline stats --report
 //   pnpm pipeline resolve-language [--once] [--poll-ms N] [--page-size N]
 //                                  [--metrics-ms N]
+//   pnpm pipeline coverage [--gate] [--threshold N]
 //
 // Decisoes:
-// * Subcomando obrigatorio ('ingest' | 'stats' | 'resolve-language'): 'stats' mede o que o gate
+// * Subcomando obrigatorio ('ingest' | 'stats' | 'resolve-language' | 'coverage'): 'stats' mede o que o gate
 //   financeiro (GU-108) precisa — bytes baixados, disco real no ClickHouse
 //   apos merges, parede de tempo de carga e taxa de eventos/s.
 // * Prioridade da janela: --from/--to > --since-last > --window > GU_ENV.
@@ -39,6 +40,15 @@ import {
   type WorkerMetricsSnapshot,
 } from './enrich/language-worker.js';
 import { listRepoRankingPage } from './enrich/ranking.js';
+import {
+  DEFAULT_COVERAGE_THRESHOLD_PCT,
+  CoverageGateError,
+  assertLanguageCoverageGate,
+  computeLanguageCoverage,
+  formatCoverageReport,
+  recordLanguageCoverage,
+  type LanguageCoverageReport,
+} from './enrich/coverage.js';
 import { GhArchiveDownloader } from './ingest/downloader.js';
 import { clickhouseConfigFromEnv } from './ingest/loader.js';
 import { collectStats, formatStatsReport, parseStatsArgs } from './ingest/stats.js';
@@ -267,6 +277,10 @@ async function runCli(argv: readonly string[]): Promise<void> {
     await runStats(argv.slice(1));
     return;
   }
+  if (subcommand === 'coverage') {
+    await runCoverage(argv.slice(1));
+    return;
+  }
   if (subcommand === 'resolve-language') {
     await runResolveLanguage(argv.slice(1));
     return;
@@ -274,7 +288,7 @@ async function runCli(argv: readonly string[]): Promise<void> {
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'resolve-language')`,
+        `(esperado 'ingest' | 'stats' | 'resolve-language' | 'coverage')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -323,6 +337,81 @@ async function runStats(argv: readonly string[]): Promise<void> {
   try {
     const report = await collectStats(clickhouse, pool, resolveDataDir());
     console.log(formatStatsReport(report));
+  } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+export interface ParsedCoverageArgs {
+  gate: boolean;
+  thresholdPct: number;
+}
+
+/** Parse puro de coverage (unit-testavel sem spawn). */
+export function parseCoverageArgs(argv: readonly string[]): ParsedCoverageArgs {
+  const args: ParsedCoverageArgs = { gate: false, thresholdPct: DEFAULT_COVERAGE_THRESHOLD_PCT };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--gate':
+        args.gate = true;
+        break;
+      case '--threshold': {
+        if (value === undefined) {
+          throw new RangeError('--threshold exige um valor (percentual 0..100)');
+        }
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+          throw new RangeError(`--threshold deve ser um percentual 0..100, recebido: ${JSON.stringify(value)}`);
+        }
+        args.thresholdPct = parsed;
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+/**
+ * Relatorio de cobertura de linguagem (GU-205). Calcula a metrica, persiste o
+ * historico e — com --gate — aborta (exit 1) com erro claro se o universo nao
+ * pode ser publicado honestamente (mesmo assert que o build-universe reusa).
+ */
+async function runCoverage(argv: readonly string[]): Promise<void> {
+  const args = parseCoverageArgs(argv);
+  const log = (message: string): void => console.log(`[coverage] ${message}`);
+  const pool = new Pool({ ...pgConfigFromEnv(), max: 4 });
+  const clickhouse = createClient(clickhouseConfigFromEnv());
+  try {
+    let report: LanguageCoverageReport;
+    try {
+      report = await computeLanguageCoverage({ clickhouse, pool, log });
+    } catch (error) {
+      log(`falha ao calcular: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(formatCoverageReport(report));
+    try {
+      await recordLanguageCoverage(pool, report);
+      log('historico persistido');
+    } catch (error) {
+      log(`aviso: historico nao persistido: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (args.gate) {
+      try {
+        assertLanguageCoverageGate(report, { thresholdPct: args.thresholdPct });
+        console.log(`gate PASS: coverage >= ${args.thresholdPct}% com metrica complete`);
+      } catch (error) {
+        console.error(`gate: ${error instanceof CoverageGateError ? error.message : String(error)}`);
+        process.exitCode = 1;
+      }
+    }
   } finally {
     await pool.end();
     clickhouse.close();
