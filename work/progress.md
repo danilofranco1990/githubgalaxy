@@ -21,7 +21,7 @@ Formato:
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
-| L3 — Agregacao | GU-301 a GU-305 | 0/5 | Dados |
+| L3 — Agregacao | GU-301 a GU-305 | 2/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **20/76** (+2 DEFERRED) | |
+| **Total** | | **22/76** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,22 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-302 — Migration dev_metrics_monthly particionada por mes
+**Data:** 2026-08-10 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-302/
+
+- Migration `005_dev_metrics_monthly.sql`: `dev_metrics_monthly` particionada por RANGE (month), 13 particoes (corrente + 12 rolantes), funcao `rotate_dev_metrics_monthly` com provisao idempotente e DROP PARTITION (nunca DELETE); testes em partitions.test.ts (4/4, banco proprio universe_test_partitions).
+- Decisoes: janela de 13 resolvida pelo owner (aceite "sobram 12" contradizia "13 meses"); provisao via chamada da funcao dentro da migration; particoes descobertas no catalogo (pg_inherits), nunca por nome; sem FK para devs; dev_id BIGINT (GU-301).
+- Desvios: arquivo e `005`, nao `003` (003_language_coverage ja existe); +1 linha na lista de migrations em coverage.test.ts.
+- Nota: suite cheia teve 4 timeouts transitorios durante a execucao (carga do Docker daemon); reproduzida em seguida ficou 100% verde.
+
+## GU-301 — Migrations Postgres: devs, repos, orgs, org_members
+**Data:** 2026-08-10 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-301/
+
+- Migration `004_core_entities.sql` cria devs (estrelas), repos (planetas), orgs + org_members (constelacoes) na fatia curada do Postgres; testes de contrato, dominio u32 (check 4294967295 aceito / 0 e 4294967296 rejeitados) e FKs em migrate.test.ts (6/6).
+- Decisoes: dev_id BIGINT (o aceite diz INT, mas o dominio u32 do CHECK exige > 2^31-1 e o tile grava u32); color_class/brightness_class TEXT sem CHECK (limiares so em packages/schema, regra 2); FKs NO ACTION (opt-out por delecao explicita); orgs.central_dev_id = no central da constelacao.
+- Desvios: nome do arquivo e `004`, nao `002_core_entities.sql` (002/003 ja existem de GU-109/GU-205, runner e lexico); 1 linha de expectativa em coverage.test.ts (lista de migrations 3->4).
+- Pos-execucao: teste de FK assertava mensagem em ingles (`/foreign key constraint/) — Postgres nativo do Windows tem lc_messages pt_BR; migrado para nomes de constraint (identificadores nunca localizados).
 
 ## GU-205 — Metrica language_coverage_pct e gate de release
 **Data:** 2026-08-06 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-205/

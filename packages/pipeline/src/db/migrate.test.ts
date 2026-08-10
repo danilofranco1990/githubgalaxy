@@ -179,4 +179,164 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
       await rm(dir, { recursive: true, force: true });
     }
   }, TEST_TIMEOUT_MS);
+
+  it('creates devs, repos, orgs and org_members with the acceptance contract columns and indexes', async () => {
+    const pool = await recreateTestDb();
+    try {
+      await runMigrations(pool, defaultMigrationsDir(import.meta.url));
+      const tables = ['devs', 'repos', 'orgs', 'org_members'];
+      for (const table of tables) {
+        const reg = await pool.query('SELECT to_regclass($1) AS name', [table]);
+        expect(reg.rows[0]?.name).toBe(table);
+      }
+      const columns = await pool.query(
+        `SELECT table_name, column_name, data_type, is_nullable
+         FROM information_schema.columns
+         WHERE table_name = ANY($1)
+         ORDER BY table_name, ordinal_position`,
+        [tables],
+      );
+      const rows = columns.rows as Array<{
+        table_name: string;
+        column_name: string;
+        data_type: string;
+        is_nullable: string;
+      }>;
+      const byTable = new Map<string, Map<string, ColumnShape>>();
+      for (const row of rows) {
+        const tableMap = byTable.get(row.table_name) ?? new Map<string, ColumnShape>();
+        tableMap.set(row.column_name, { data_type: row.data_type, is_nullable: row.is_nullable });
+        byTable.set(row.table_name, tableMap);
+      }
+      expect(byTable.get('devs')).toEqual(
+        new Map<string, ColumnShape>([
+          ['dev_id', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['login', { data_type: 'text', is_nullable: 'NO' }],
+          ['name', { data_type: 'text', is_nullable: 'YES' }],
+          ['avatar_url', { data_type: 'text', is_nullable: 'YES' }],
+          ['galaxy_id', { data_type: 'text', is_nullable: 'YES' }],
+          ['color_class', { data_type: 'text', is_nullable: 'YES' }],
+          ['brightness_class', { data_type: 'text', is_nullable: 'YES' }],
+          ['pos_x', { data_type: 'real', is_nullable: 'YES' }],
+          ['pos_y', { data_type: 'real', is_nullable: 'YES' }],
+          ['pos_z', { data_type: 'real', is_nullable: 'YES' }],
+          ['commits_total', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['commits_12m', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['repos_count', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['stars_received', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['followers', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['updated_at', { data_type: 'timestamp with time zone', is_nullable: 'NO' }],
+        ]),
+      );
+      expect(byTable.get('repos')).toEqual(
+        new Map<string, ColumnShape>([
+          ['repo_id', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['name', { data_type: 'text', is_nullable: 'NO' }],
+          ['owner_dev_id', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['language', { data_type: 'text', is_nullable: 'YES' }],
+          ['stars', { data_type: 'integer', is_nullable: 'NO' }],
+          ['forks', { data_type: 'integer', is_nullable: 'NO' }],
+          ['orbit_radius', { data_type: 'real', is_nullable: 'NO' }],
+          ['orbit_speed', { data_type: 'real', is_nullable: 'NO' }],
+          ['orbit_eccentricity', { data_type: 'real', is_nullable: 'NO' }],
+        ]),
+      );
+      expect(byTable.get('orgs')).toEqual(
+        new Map<string, ColumnShape>([
+          ['org_id', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['login', { data_type: 'text', is_nullable: 'NO' }],
+          ['name', { data_type: 'text', is_nullable: 'YES' }],
+          ['central_dev_id', { data_type: 'bigint', is_nullable: 'YES' }],
+        ]),
+      );
+      expect(byTable.get('org_members')).toEqual(
+        new Map<string, ColumnShape>([
+          ['org_id', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['dev_id', { data_type: 'bigint', is_nullable: 'NO' }],
+        ]),
+      );
+      const indexes = await pool.query(
+        `SELECT indexname
+         FROM pg_indexes
+         WHERE tablename = ANY($1)
+         ORDER BY indexname`,
+        [tables],
+      );
+      const indexNames = (indexes.rows as Array<{ indexname: string }>).map((row) => row.indexname);
+      expect(indexNames).toEqual([
+        'devs_galaxy_id_idx',
+        'devs_login_uidx',
+        'devs_pkey',
+        'org_members_dev_id_idx',
+        'org_members_pkey',
+        'orgs_login_uidx',
+        'orgs_pkey',
+        'repos_owner_dev_id_idx',
+        'repos_pkey',
+      ]);
+    } finally {
+      await pool.end();
+    }
+  }, TEST_TIMEOUT_MS);
+
+  it('enforces the u32 domain on devs.dev_id: 4294967295 accepted, 0 and 4294967296 rejected', async () => {
+    const pool = await recreateTestDb();
+    try {
+      await runMigrations(pool, defaultMigrationsDir(import.meta.url));
+      await pool.query("INSERT INTO devs (dev_id, login) VALUES (4294967295, 'max-u32-dev')");
+      const inserted = await pool.query("SELECT login FROM devs WHERE dev_id = 4294967295");
+      expect(inserted.rows[0]?.login).toBe('max-u32-dev');
+      await expect(
+        pool.query("INSERT INTO devs (dev_id, login) VALUES (0, 'zero-dev')"),
+      ).rejects.toThrow(/devs_dev_id_u32_check/);
+      await expect(
+        pool.query("INSERT INTO devs (dev_id, login) VALUES (4294967296, 'over-u32-dev')"),
+      ).rejects.toThrow(/devs_dev_id_u32_check/);
+      const count = await pool.query('SELECT count(*)::int AS n FROM devs');
+      expect(count.rows[0]?.n).toBe(1);
+    } finally {
+      await pool.end();
+    }
+  }, TEST_TIMEOUT_MS);
+
+  it('enforces the foreign keys of repos and org_members', async () => {
+    const pool = await recreateTestDb();
+    try {
+      await runMigrations(pool, defaultMigrationsDir(import.meta.url));
+      // Repo com owner inexistente e rejeitado (FK repos.owner_dev_id -> devs).
+      // Assert no NOME da constraint, nao na mensagem: lc_messages localiza o
+      // texto do erro (pt_BR no Postgres nativo do Windows, en no docker) — o
+      // identificador nunca e localizado (medido no run -r sem PGPORT).
+      await expect(
+        pool.query(
+          "INSERT INTO repos (repo_id, name, owner_dev_id, orbit_radius, orbit_speed, orbit_eccentricity) VALUES (1, 'ghost/repo', 999999999, 10.0, 1.0, 0.05)",
+        ),
+      ).rejects.toThrow(/repos_owner_dev_id_fkey/);
+      // Membro com org inexistente e rejeitado (FK org_members.org_id -> orgs).
+      await expect(
+        pool.query("INSERT INTO org_members (org_id, dev_id) VALUES (999, 1)"),
+      ).rejects.toThrow(/org_members_org_id_fkey/);
+      // Membro com dev inexistente e rejeitado (FK org_members.dev_id -> devs).
+      // O org 1 precisa existir: com org E dev invalidos o Postgres dispara a
+      // FK de org primeiro (ordem de checagem, nao determinada pelo INSERT).
+      await pool.query("INSERT INTO orgs (org_id, login) VALUES (1, 'org-one')");
+      await expect(
+        pool.query("INSERT INTO org_members (org_id, dev_id) VALUES (1, 888)"),
+      ).rejects.toThrow(/org_members_dev_id_fkey/);
+      // Caminho feliz: dev existente, repo do dev, org e membro.
+      await pool.query("INSERT INTO devs (dev_id, login) VALUES (2, 'dev-two')");
+      await pool.query("INSERT INTO orgs (org_id, login) VALUES (5, 'acme')");
+      await pool.query(
+        "INSERT INTO repos (repo_id, name, owner_dev_id, orbit_radius, orbit_speed, orbit_eccentricity) VALUES (10, 'dev-two/tool', 2, 4.0, 0.5, 0.1)",
+      );
+      await pool.query("INSERT INTO org_members (org_id, dev_id) VALUES (5, 2)");
+      const repo = await pool.query("SELECT owner_dev_id FROM repos WHERE repo_id = 10");
+      // BIGINT chega como string pelo driver pg (int8 parser) — valor e o mesmo 2.
+      expect(repo.rows[0]?.owner_dev_id).toBe('2');
+      const member = await pool.query('SELECT 1 FROM org_members WHERE org_id = 5 AND dev_id = 2');
+      expect(member.rowCount).toBe(1);
+    } finally {
+      await pool.end();
+    }
+  }, TEST_TIMEOUT_MS);
 });

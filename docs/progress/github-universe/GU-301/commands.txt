@@ -1,0 +1,47 @@
+# GU-301 — comandos executados (2026-08-10)
+
+## Preflight
+```
+git status --porcelain          -> vazio (arvore limpa)
+python backlog sanity           -> backlog OK - 77 tasks
+```
+
+## Postgres local (compose, infra/docker/compose.yml; .env em infra/docker/.env)
+Canonico do dev: PGPORT=5433 (5432 ocupado pelo servico nativo do Windows,
+GU-109). Verificacoes de teste rodam SEM PGPORT (5432) para provar
+independencia de instancia — ver fix de locale no summary.
+
+## Migrations (banco real `universe`, PGPORT=5433)
+```
+$env:PGPORT='5433'; pnpm --filter @gu/pipeline migrate:up
+  -> applied 004_core_entities.sql / skipped 001_initial.sql, 002_commit_coverage.sql, 003_language_coverage.sql
+  -> schema_migrations: 1 applied, 3 skipped   (exit 0)
+
+$env:PGPORT='5433'; pnpm --filter @gu/pipeline migrate:up   (2a vez)
+  -> skipped 001_initial.sql, 002_commit_coverage.sql, 003_language_coverage.sql, 004_core_entities.sql
+  -> schema_migrations: 0 applied, 4 skipped   (exit 0)  <- idempotencia real
+```
+
+## Testes (sem PGPORT — ambiente padrão do -r)
+```
+pnpm --filter @gu/pipeline test src/db/migrate.test.ts   (PGPORT=5433)
+  -> Test Files 1 passed (1) | Tests 6 passed (6)
+
+pnpm -r test
+  -> packages/schema: Test Files 6 passed (6) | Tests 307 passed (307)
+  -> packages/pipeline: Test Files 15 passed (15) | Tests 200 passed | 19 skipped (219), 0 failed
+```
+
+## Tipo + lint (pnpm -r, obrigatorio — vitest nao checa tipos)
+```
+pnpm -r typecheck  -> 5/5 Done (config, schema, pipeline, universe, apps/web)
+pnpm lint          -> 5/5 Done
+```
+
+## Inspecao do schema (opcional, confirmacao)
+```
+docker compose -f infra/docker/compose.yml exec -T postgres psql -U postgres -d universe -c "\d devs"
+  -> 16 colunas, PK dev_id, devs_dev_id_u32_check, devs_login_uidx, devs_galaxy_id_idx
+docker compose -f infra/docker/compose.yml exec -T postgres psql -U postgres -d universe -c "SELECT version, name FROM schema_migrations ORDER BY version"
+  -> 001_initial.sql, 002_commit_coverage.sql, 003_language_coverage.sql, 004_core_entities.sql
+```

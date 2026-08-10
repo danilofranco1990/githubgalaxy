@@ -1,0 +1,48 @@
+# GU-302 — comandos executados (2026-08-10)
+
+## Migrations (banco real `universe`, PGPORT=5433 — canonico do dev)
+```
+$env:PGPORT='5433'; pnpm --filter @gu/pipeline migrate:up      (1a vez, agent)
+  -> applied 005_dev_metrics_monthly.sql
+  -> schema_migrations: 1 applied, 4 skipped   (exit 0)
+
+$env:PGPORT='5433'; pnpm --filter @gu/pipeline migrate:up      (2a vez, orquestrador)
+  -> skipped 001..005 (5) / schema_migrations: 0 applied, 5 skipped   (exit 0)  <- idempotencia
+```
+
+## Banco real — particoes da janela corrente (2026-08: corrente + 12)
+```
+docker compose -f infra/docker/compose.yml exec -T postgres psql -U postgres -d universe \
+  -c "SELECT relname FROM pg_class c JOIN pg_inherits i ON i.inhrelid=c.oid JOIN pg_class p ON p.oid=i.inhparent WHERE p.relname='dev_metrics_monthly' ORDER BY relname"
+  -> 13 linhas: dev_metrics_monthly_2025_08 .. dev_metrics_monthly_2026_08
+docker ... -c "SELECT count(*) FROM dev_metrics_monthly"  -> 0 (vazia, aguarda sync GU-304)
+```
+
+## Teste da task
+```
+pnpm --filter @gu/pipeline test src/db/partitions.test.ts
+  -> Test Files 1 passed (1) | Tests 4 passed (4)
+     (#1/#2 contrato + particionamento real, #3 provisao 13 + idempotencia,
+      #6 rotacao 14->13 com dados, janela deslizante)
+```
+
+## Suite completa (orquestrador, sem PGPORT)
+```
+pnpm -r test
+  -> packages/schema: 6 files / 307 passed
+  -> packages/pipeline: 16 files / 204 passed | 19 skipped (223), 0 failed
+  -> Done (12.16s)
+```
+
+## Tipo + lint (pnpm -r, obrigatorio)
+```
+pnpm -r typecheck  -> 5/5 Done
+pnpm lint          -> 5/5 Done
+```
+
+## Nota sobre flake transitório
+Durante a execucao do agent, a suite cheia teve 4 timeouts (migrate.test.ts,
+language-worker.test.ts, coverage/checkpoint afterAll) atribuidos a carga do
+Docker daemon (containers testcontainers externos ativos). Reproduzido pelo
+orquestrador minutos depois: 100% verde. Nenhuma falha corresponde a codigo
+desta task — partitions.test.ts usa banco proprio (universe_test_partitions).

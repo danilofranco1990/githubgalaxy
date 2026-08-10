@@ -591,8 +591,10 @@ tasks:
     verify:
       - pnpm --filter @gu/pipeline migrate:up
     filesHint:
-      - infra/postgres/migrations/002_core_entities.sql
-    status: TODO
+      - infra/postgres/migrations/004_core_entities.sql
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-301
+    completedAt: 2026-08-10T09:50:00-03:00
 
   - id: GU-302
     agent: data-engineer
@@ -608,8 +610,10 @@ tasks:
     verify:
       - pnpm --filter @gu/pipeline test src/db/partitions.test.ts
     filesHint:
-      - infra/postgres/migrations/003_dev_metrics_monthly.sql
-    status: TODO
+      - infra/postgres/migrations/005_dev_metrics_monthly.sql
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-302
+    completedAt: 2026-08-10T11:40:00-03:00
 
   - id: GU-303
     agent: data-engineer
