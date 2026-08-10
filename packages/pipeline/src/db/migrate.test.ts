@@ -76,7 +76,7 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
     const pool = await recreateTestDb();
     try {
       await runMigrations(pool, defaultMigrationsDir(import.meta.url));
-      const tables = ['repo_languages', 'pipeline_runs', 'tile_manifest'];
+      const tables = ['repo_languages', 'pipeline_runs', 'tile_manifest', 'devs_sync_stage', 'devs_sync_unresolved'];
       for (const table of tables) {
         const reg = await pool.query('SELECT to_regclass($1) AS name', [table]);
         expect(reg.rows[0]?.name).toBe(table);
@@ -123,6 +123,30 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
           // GU-109 (migration 002): cobertura da metrica de commits por hora.
           ['pushes_total', { data_type: 'bigint', is_nullable: 'NO' }],
           ['pushes_without_count', { data_type: 'bigint', is_nullable: 'NO' }],
+          // GU-303 (migration 006): contagens do sync ClickHouse -> Postgres.
+          ['lidos', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['inseridos', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['atualizados', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['marcados', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['sem_login', { data_type: 'bigint', is_nullable: 'NO' }],
+        ]),
+      );
+      // GU-304 sync de repos/orgs estenderia este shape — seguir o precedente.
+      expect(byTable.get('devs_sync_stage')).toEqual(
+        new Map<string, ColumnShape>([
+          ['scan_id', { data_type: 'uuid', is_nullable: 'NO' }],
+          ['dev_id', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['login', { data_type: 'text', is_nullable: 'NO' }],
+          ['commits_total', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['commits_12m', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['repos_count', { data_type: 'bigint', is_nullable: 'NO' }],
+          ['stars_received', { data_type: 'bigint', is_nullable: 'NO' }],
+        ]),
+      );
+      expect(byTable.get('devs_sync_unresolved')).toEqual(
+        new Map<string, ColumnShape>([
+          ['scan_id', { data_type: 'uuid', is_nullable: 'NO' }],
+          ['dev_id', { data_type: 'bigint', is_nullable: 'NO' }],
         ]),
       );
       expect(byTable.get('tile_manifest')).toEqual(
@@ -145,6 +169,8 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
       );
       const indexNames = (indexes.rows as Array<{ indexname: string }>).map((row) => row.indexname);
       expect(indexNames).toEqual([
+        'devs_sync_stage_pkey',
+        'devs_sync_unresolved_pkey',
         'pipeline_runs_pkey',
         'pipeline_runs_stage_target_uidx',
         'repo_languages_pkey',
@@ -152,6 +178,39 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
         'repo_languages_resolved_at_idx',
         'tile_manifest_pkey',
         'tile_manifest_s3_path_uidx',
+      ]);
+    } finally {
+      await pool.end();
+    }
+  }, TEST_TIMEOUT_MS);
+
+  it('creates sync_cursors with the GU-303 contract (cursor de retomada por stage)', async () => {
+    const pool = await recreateTestDb();
+    try {
+      await runMigrations(pool, defaultMigrationsDir(import.meta.url));
+      const reg = await pool.query("SELECT to_regclass('sync_cursors') AS name");
+      expect(reg.rows[0]?.name).toBe('sync_cursors');
+      const columns = await pool.query(
+        `SELECT column_name, data_type, is_nullable
+         FROM information_schema.columns
+         WHERE table_name = 'sync_cursors'
+         ORDER BY ordinal_position`,
+      );
+      expect(
+        (columns.rows as Array<{ column_name: string; data_type: string; is_nullable: string }>).map(
+          (row) => [row.column_name, row.data_type, row.is_nullable],
+        ),
+      ).toEqual([
+        ['stage', 'text', 'NO'],
+        ['cursor_value', 'bigint', 'NO'],
+        ['scan_id', 'uuid', 'NO'],
+        ['updated_at', 'timestamp with time zone', 'NO'],
+      ]);
+      const indexes = await pool.query(
+        `SELECT indexname FROM pg_indexes WHERE tablename = 'sync_cursors'`,
+      );
+      expect((indexes.rows as Array<{ indexname: string }>).map((row) => row.indexname)).toEqual([
+        'sync_cursors_pkey',
       ]);
     } finally {
       await pool.end();

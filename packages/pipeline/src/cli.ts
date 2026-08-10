@@ -3,6 +3,7 @@
 //   pnpm pipeline ingest [--from AAAA-MM-DD] [--to AAAA-MM-DD]
 //                        [--window 24h | 30d | full] [--since-last] [--dry-run]
 //   pnpm pipeline stats --report
+//   pnpm pipeline sync-devs [--page-size N]
 //   pnpm pipeline resolve-language [--once] [--poll-ms N] [--page-size N]
 //                                  [--metrics-ms N]
 //   pnpm pipeline coverage [--gate] [--threshold N]
@@ -52,6 +53,11 @@ import {
 import { GhArchiveDownloader } from './ingest/downloader.js';
 import { clickhouseConfigFromEnv } from './ingest/loader.js';
 import { collectStats, formatStatsReport, parseStatsArgs } from './ingest/stats.js';
+import {
+  SYNC_DEVS_PAGE_SIZE,
+  syncDevs,
+} from './aggregate/sync-devs.js';
+import { refreshDevTotals } from './aggregate/totals.js';
 import {
   GH_ARCHIVE_START,
   formatEtaMs,
@@ -288,10 +294,14 @@ async function runCli(argv: readonly string[]): Promise<void> {
     await runResolveLanguage(argv.slice(1));
     return;
   }
+  if (subcommand === 'sync-devs') {
+    await runSyncDevs(argv.slice(1));
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'resolve-language' | 'coverage')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'resolve-language' | 'coverage')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -548,6 +558,51 @@ async function runResolveLanguage(argv: readonly string[]): Promise<void> {
     }
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+/** Parse puro de sync-devs: so o tamanho de pagina opcional. */
+export interface ParsedSyncDevsArgs {
+  pageSize: number;
+}
+
+export function parseSyncDevsArgs(argv: readonly string[]): ParsedSyncDevsArgs {
+  const args: ParsedSyncDevsArgs = { pageSize: SYNC_DEVS_PAGE_SIZE };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--page-size': {
+        args.pageSize = parsePositiveInt('--page-size', value);
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+/** Sync de devs (GU-303): refresh da fatia + sync do ClickHouse para o Postgres. */
+async function runSyncDevs(argv: readonly string[]): Promise<void> {
+  const args = parseSyncDevsArgs(argv);
+  const log = (message: string): void => console.log(`[sync-devs] ${message}`);
+  const pool = new Pool({ ...pgConfigFromEnv(), max: 4 });
+  const clickhouse = createClient(clickhouseConfigFromEnv());
+  try {
+    log('refresh de mv_dev_totals iniciado');
+    const refresh = await refreshDevTotals(clickhouse, (m) => log(m));
+    const result = await syncDevs({ clickhouse, pool, pageSize: args.pageSize, log });
+    log(
+      `concluido: ${result.lidos} lidos, ${result.inseridos} inseridos, ` +
+        `${result.atualizados} atualizados, ${result.marcados} marcados, ` +
+        `${result.semLogin} sem login (refresh: ${refresh.devs} devs em ${refresh.elapsedMs}ms; ` +
+        `sync em ${result.elapsedMs}ms)`,
+    );
+  } finally {
     await pool.end();
     clickhouse.close();
   }

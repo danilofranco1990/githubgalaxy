@@ -1,4 +1,4 @@
-# GitHub Universe — Progresso
+﻿# GitHub Universe — Progresso
 
 Uma entrada por task concluida. Escrita ao fim de `/execute-task`, depois da evidencia gravada em `docs/progress/github-universe/<TASK-ID>/`.
 
@@ -21,7 +21,7 @@ Formato:
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
-| L3 — Agregacao | GU-301 a GU-305 | 2/5 | Dados |
+| L3 — Agregacao | GU-301 a GU-305 | 3/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
@@ -53,6 +53,42 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-303 — Sync mv_dev_totals (ClickHouse) -> devs (Postgres)
+**Data:** 2026-08-10 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-303/
+
+- `sync-devs.ts` + migration `006_sync_devs.sql`: le `mv_dev_totals` em paginas
+  por keyset cursor (50k/pagina) e UPSERT atomico em `devs` no fim do scan.
+  CLI `pipeline sync-devs` wireado. 29 testes novos/alinhados (19 unit + 3
+  integracao CH+PG reais + migrate/coverage); suite do pipeline 246/246.
+- **Desvio serio do aceite, com bug medido antes de fechar:** o aceite dizia
+  "COPY para tabela temporaria + INSERT ON CONFLICT". O teste de integracao
+  provou que TEMP table quebra a retomada: ela morre com a sessao do pool e a
+  fatia lida antes de um crash se perde — o run seguinte retomaria do cursor
+  com stage vazio e os devs da fatia anterior ficariam defasados (corte
+  silencioso, regra 6). Entregue stage PERSISTENTE por `scan_id`: um scan
+  (uuid) acumula paginas de runs seguidos; upsert/mark so no commit do scan
+  completo; orfaos purgados no commit seguinte. COPY -> INSERT zipped via
+  `unnest` com `ON CONFLICT (scan_id, dev_id) DO NOTHING` (pagina relida e
+  idempotente; COPY nao suporta ON CONFLICT). `pg-copy-streams` removido.
+- **Mark exato por construcao:** no commit o scan cobre a fonte inteira, entao
+  "nao esta no scan" == "nao existe mais no ClickHouse". Antes da correcao, um
+  run resumido marcava (commits_12m=0) devs que o run anterior ja tinha lido —
+  regressao real capturada no teste de retomada (`marcados: 1`, 101/102
+  intactos).
+- **Ciclo de scan:** run anterior `done` => scan novo do zero (dados do dia
+  mudaram); `running`/`error` => retoma do cursor no MESMO scan. Cursor
+  persistido por pagina; retomada provada com crash simulado via
+  `UPDATE pipeline_runs SET status='running'` (resume 104, `resumedFrom: 104`).
+- **Fronteira de dominio fechada (follow-ups GU-003/GU-006):** `actor_id` como
+  u32 (1..4294967295, dominio do CHECK do GU-301) e metricas como inteiro >= 0;
+  corrompido LANCA com o dev_id. Sem-login (criador sem push) -> unresolved do
+  scan, logado, contado em `sem_login`, nunca inventado (regra 7).
+- **Contagens honestas:** `lidos/inseridos/atualizados/marcados/sem_login` em
+  pipeline_runs; `started_at` resetado por run (duracao = finished_at -
+  started_at, diferente do checkpoint por hora do ingest).
+- **Constraint registrada:** 30M devs < 30min so e mensuravel com o backfill
+  completo (gate GU-108).
 
 ## GU-302 — Migration dev_metrics_monthly particionada por mes
 **Data:** 2026-08-10 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-302/

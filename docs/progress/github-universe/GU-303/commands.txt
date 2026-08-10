@@ -1,0 +1,52 @@
+# GU-303 — comandos executados (2026-08-10)
+
+## Preflight
+```
+git status --porcelain        -> limpo no inicio; ClickHouse fora do ar (up abaixo)
+docker ps                     -> universe-postgres healthy; universe-clickhouse ausente
+```
+
+## ClickHouse (compose, infra/docker/compose.yml; data root D:\Docker)
+```
+docker compose --file infra/docker/compose.yml up -d clickhouse
+  -> Container universe-clickhouse Started (healthy)
+```
+
+## Migration 006 aplicada no banco real de dev (PGPORT=5433, canonico GU-301)
+```
+$env:PGPORT='5433'; pnpm --filter @gu/pipeline migrate:up
+  -> applied 006_sync_devs.sql / skipped 001..005
+  -> schema_migrations: 1 applied, 5 skipped   (exit 0)
+```
+
+## Unit + integracao do sync (ClickHouse + Postgres locais, bancos proprios
+## universe_test_syncdevs / _pg — criados e dropados pelo proprio teste)
+```
+pnpm --filter @gu/pipeline test src/aggregate/sync-devs.test.ts src/db/migrate.test.ts --no-cache
+  -> Test Files 2 passed (2) | Tests 29 passed (29)   <- inclui integracao real:
+     fluxo completo (events_raw -> 4 MVs -> refreshDevTotals -> syncDevs com
+     pageSize 2), retomada por cursor com crash simulado, rerun idempotente
+```
+
+## Suite completa (pnpm -r, obrigatorio — vitest nao checa tipos)
+```
+pnpm -r typecheck  -> 5/5 Done (config, schema, pipeline, universe, apps/web)
+pnpm lint          -> 5/5 Done
+pnpm -r test
+  -> packages/pipeline: Test Files 17 passed (17) | Tests 246 passed (246)
+  -> packages/schema:   Test Files 6 passed (6)  | Tests 307 passed (307)
+```
+
+## Codigo entregue
+```
+packages/pipeline/src/aggregate/sync-devs.ts        (sync + scan persistente + retomada)
+packages/pipeline/src/aggregate/sync-devs.test.ts   (unit 20 + integracao 3, CH+PG reais)
+packages/pipeline/src/cli.ts                        (comando `pipeline sync-devs`)
+packages/pipeline/src/index.ts                      (exports)
+infra/postgres/migrations/006_sync_devs.sql         (sync_cursors.scan_id, stage persistente,
+                                                     devs_sync_stage, devs_sync_unresolved,
+                                                     colunas de contagem em pipeline_runs)
+packages/pipeline/package.json                      (-pg-copy-streams, -@types/pg-copy-streams)
+packages/pipeline/src/db/migrate.test.ts            (contrato das novas tabelas/colunas)
+packages/pipeline/src/enrich/coverage.test.ts       (lista de migrations 5->6)
+```

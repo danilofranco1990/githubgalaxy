@@ -630,7 +630,12 @@ tasks:
       - pnpm --filter @gu/pipeline test src/aggregate/sync-devs.test.ts
     filesHint:
       - packages/pipeline/src/aggregate/sync-devs.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-303
+    completedAt: 2026-08-10T18:30:00-03:00
+    riskNotes:
+      - "DESVIO: stage PERSISTENTE por scan_id em vez de TEMP table, e INSERT zipped (unnest) em vez de COPY. A TEMP table perde a fatia lida num crash entre paginas (retomada com stage vazio = corte silencioso da fatia anterior, regra 6) — bug medido no teste de integracao antes do desenho fechado. VERIFY deve mutar o escopo do mark: marcar por RUN (nao por scan) marca devs vistos em run anterior."
+      - "Aceite de 30M < 30min nao mensuravel sem o backfill completo (gate GU-108)."
 
   - id: GU-304
     agent: data-engineer
