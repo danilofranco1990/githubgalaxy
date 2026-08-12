@@ -21,7 +21,7 @@ Formato:
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
-| L3 — Agregacao | GU-301 a GU-305 | 4/5 | Dados |
+| L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **23/76** (+2 DEFERRED) | |
+| **Total** | | **24/76** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -53,6 +53,33 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
 
 ---
+
+## GU-305 — Teste de reconciliacao ClickHouse vs Postgres
+**Data:** 2026-08-12 · **Agent:** test-engineer · **Evidencia:** docs/progress/github-universe/GU-305/
+
+- `aggregate/reconcile.ts` (L3-05, risco R-08 do ADR-divisao-de-armazenamento) + migration
+  `008_reconcile_runs.sql` (runs + devs divergentes) + CLI `pipeline reconcile [--gate]`
+  + wire automatico ao fim de `sync-devs` e `sync-universe`. 37 testes novos (32 unit +
+  5 integracao real CH+PG); suite **638/638**.
+- **Amostra determinista no CH (dono dos dados):** `ORDER BY cityHash64(actor_id) LIMIT n`
+  — pseudo-aleatoria, reproduzivel para a mesma fatia, uniforme (nunca `id % k`). Tamanho
+  real sempre no log (regra 6). Contagem de login vem da MESMA fonte do sync (argMaxMerge)
+  — sem login = excluido mas contado; com login ausente do PG = `missing_in_postgres` 100%
+  (o caso exato do sync parado no meio).
+- **Limiar 0,1% estrito:** `>` falha, `==` passa (testado na borda); divergencia por dev
+  E por agregado (um dev maluco nao e mascarado). Alerta grava `reconcile_divergences` e o
+  run do pipeline TERMINA (exit 0) — quem aborta e o `--gate` (exit 1), o caminho do
+  GU-1201. Auto-reconcile nos pontos onde devs acabou de sincronizar (refreshed) — nunca
+  no ingest (stores defasadas = alerta falso permanente). Provado em dados reais: fim de
+  `sync-universe` rodou reconcile sozinho (run 2 divergent, 10k linhas, exit 0); `--gate`
+  exit 1 (run 3).
+- **ACHADOS para follow-up, fora da task:** (1) `Field value too long` no CH 24.8 com
+  pageSize 50k (query_params ~>450KB) — workaround `--page-size 5000`; fix: chunk do IN.
+  (2) **GU-303 NAO COMPLETA em dados reais: colisao de login em `devs_login_uidx`** —
+  login renomeado fica como argMax vencedor no MV; o scan leu 4.013.364 devs e o commit
+  abortou; cursor no fim + stage cheio = retry infinito. Fix sugerido: dev colidido vira
+  unresolved do scan (regra honesta) + mark/purge tratando o caso. (3) commits=0 no dev
+  stack e o formato novo do GH Archive (ADR-20260802), nao bug.
 
 ## GU-304 — Sync de repos, orgs e metricas mensais
 **Data:** 2026-08-12 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-304/

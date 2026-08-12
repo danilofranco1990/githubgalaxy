@@ -1,5 +1,6 @@
 export * from './aggregate/coverage.js';
 export * from './aggregate/mv.js';
+export * from './aggregate/reconcile.js';
 export * from './aggregate/sync-devs.js';
 export * from './aggregate/sync-metrics.js';
 export * from './aggregate/sync-orgs.js';

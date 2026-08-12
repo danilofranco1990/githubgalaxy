@@ -677,9 +677,13 @@ tasks:
       - pnpm --filter @gu/pipeline test src/aggregate/reconcile.test.ts
     filesHint:
       - packages/pipeline/src/aggregate/reconcile.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-305
+    completedAt: 2026-08-12T14:30:00-03:00
     riskNotes:
       - "R-08: divergencia silenciosa faz a UI mostrar um numero e o universo mostrar outro — o pior tipo de bug de confianca"
+      - "VERIFY deve mutar: amostra nao deterministica (cityHash64 -> random() quebraria reprodutibilidade), classificacao de login com fonte diferente da do sync (argMaxMerge e a MESMA do GU-303), borda do limiar 0,001 (== passa, +1 ulp falha), auto-reconcile virando opt-in (aceite #4), alerta sem registro em reconcile_divergences, chunk IN do sample truncado."
+      - "Suite cheia 638/638 SEQUENCIAL (maxWorkers=1); paralela derruba beforeAll(60s) sob carga do Docker (flakiness pre-existente)."
 
   # ================================================================
   # L4 — Classificacao  [Squad Dados]

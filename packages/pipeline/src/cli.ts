@@ -4,6 +4,7 @@
 //                        [--window 24h | 30d | full] [--since-last] [--dry-run]
 //   pnpm pipeline stats --report
 //   pnpm pipeline sync-devs [--page-size N]
+//   pnpm pipeline reconcile [--gate] [--sample-size N] [--threshold 0..1]
 //   pnpm pipeline resolve-language [--once] [--poll-ms N] [--page-size N]
 //                                  [--metrics-ms N]
 //   pnpm pipeline coverage [--gate] [--threshold N]
@@ -60,6 +61,12 @@ import {
 import { syncMetrics } from './aggregate/sync-metrics.js';
 import { syncOrgs } from './aggregate/sync-orgs.js';
 import { syncRepos } from './aggregate/sync-repos.js';
+import {
+  formatReconcileReport,
+  reconcileSampleSizeFromEnv,
+  reconcileThresholdFromEnv,
+  runReconcile,
+} from './aggregate/reconcile.js';
 import { refreshDevTotals } from './aggregate/totals.js';
 import {
   GH_ARCHIVE_START,
@@ -305,10 +312,17 @@ async function runCli(argv: readonly string[]): Promise<void> {
     await runSyncUniverse(argv.slice(1));
     return;
   }
+  if (subcommand === 'reconcile') {
+    await runReconcileCli(argv.slice(1), {
+      clickhouse: createClient(clickhouseConfigFromEnv()),
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'resolve-language' | 'coverage')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -609,6 +623,11 @@ async function runSyncDevs(argv: readonly string[]): Promise<void> {
         `${result.semLogin} sem login (refresh: ${refresh.devs} devs em ${refresh.elapsedMs}ms; ` +
         `sync em ${result.elapsedMs}ms)`,
     );
+    // GU-305 (L3-05): fim do run com as duas stores frescas — reconciliacao
+    // automatica, por default, nunca opt-in (aceite #4). Alerta registra e
+    // loga; so o `pipeline reconcile --gate` aborta (exit 1) — o sync nunca
+    // morre por divergencia (aceite #5; decisoes no header da tarefa).
+    await reconcileAfterSyncs(clickhouse, pool, log);
   } finally {
     await pool.end();
     clickhouse.close();
@@ -645,6 +664,148 @@ async function runSyncUniverse(argv: readonly string[]): Promise<void> {
         `${metrics.atualizados} atualizados (janela ${metrics.windowStart}..${metrics.windowEnd}, ` +
         `${metrics.elapsedMs}ms)`,
     );
+    // GU-305: fim do run de universo completo (orgs tocaram devs) — mesma
+    // reconciliacao automatica do sync-devs (aceite #4).
+    await reconcileAfterSyncs(clickhouse, pool, log);
+  } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+/**
+ * Reconciliacao automatica ao fim de um sync (GU-305, aceite #4). Por default,
+ * nunca opt-in; divergencia registra + loga (alerta alto) e NUNCA derruba o
+ * run — o caminho de aborto e o `reconcile --gate` (GU-1201).
+ */
+async function reconcileAfterSyncs(
+  clickhouse: ClickHouseClient,
+  pool: Pool,
+  log: (message: string) => void,
+): Promise<void> {
+  try {
+    const result = await runReconcile({
+      clickhouse,
+      pool,
+      log: (message) => log(`reconcile: ${message}`),
+    });
+    for (const line of formatReconcileReport(result).split('\n')) {
+      log(line);
+    }
+    if (!result.passed) {
+      log(
+        `ALERTA: reconciliacao DIVERGENTE detectada (run ${result.recordedRunId}) — ` +
+          `devs divergentes registrados em reconcile_divergences para diagnostico`,
+      );
+    }
+  } catch (error) {
+    // Reconciliar e um teste no fim do run: falha de infra do proprio teste
+    // (store caida entre a medicao e o registro) e logada alto mas nao
+    // derruba o build que ja sincronizou — o proximo run reconcilia.
+    log(`reconcile nao executado: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-305: reconcile standalone (--gate para abortar, padrao do coverage)
+// ---------------------------------------------------------------------------
+
+export interface ParsedReconcileArgs {
+  gate: boolean;
+  sampleSize: number;
+  threshold: number;
+}
+
+/** Parse puro de reconcile (unit-testavel sem spawn). */
+export function parseReconcileArgs(argv: readonly string[]): ParsedReconcileArgs {
+  const args: ParsedReconcileArgs = {
+    gate: false,
+    sampleSize: reconcileSampleSizeFromEnv(),
+    threshold: reconcileThresholdFromEnv(),
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--gate':
+        args.gate = true;
+        break;
+      case '--sample-size': {
+        args.sampleSize = parsePositiveInt('--sample-size', value);
+        i += 1;
+        break;
+      }
+      case '--threshold': {
+        if (value === undefined) {
+          throw new RangeError('--threshold exige um valor (0..1)');
+        }
+        const parsed = Number(value);
+        // Limiar e razao de divergencia (0 = so tolera valores identicos);
+        // > 1 nao faz sentido num teste de paridade entre stores.
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+          throw new RangeError(`--threshold deve ser 0..1, recebido: ${JSON.stringify(value)}`);
+        }
+        args.threshold = parsed;
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+/**
+ * Reconciliacao ClickHouse vs Postgres (GU-305, L3-05 — o teste exigido pelo
+ * ADR-divisao-de-armazenamento). Mede, registra e loga; com --gate, exit 1 na
+ * divergencia (mesmo contrato do coverage --gate — o caminho do build-universe
+ * GU-1201 verifica a reconciliacao e aborta se > 0,1%).
+ *
+ * Dependencias injetaveis: `clickhouse`/`pool` fakes nos testes do CLI;
+ * `setExitCode` captura o exit code sem tocar `process.exitCode`.
+ */
+export interface RunReconcileDeps {
+  clickhouse: ClickHouseClient;
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  err?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+export async function runReconcileCli(argv: readonly string[], deps: RunReconcileDeps): Promise<void> {
+  const args = parseReconcileArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[reconcile] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const err = deps.err ?? ((message: string): void => console.error(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { clickhouse, pool } = deps;
+  try {
+    log(`iniciando (amostra ${args.sampleSize}, limiar ${args.threshold}${args.gate ? ', gate' : ''})`);
+    let result;
+    try {
+      result = await runReconcile({
+        clickhouse,
+        pool,
+        sampleSize: args.sampleSize,
+        threshold: args.threshold,
+        log,
+      });
+    } catch (error) {
+      log(`falha ao reconciliar: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatReconcileReport(result));
+    if (args.gate) {
+      if (result.passed) {
+        out(`gate PASS: divergencias dentro do limiar ${args.threshold}`);
+      } else {
+        err(`gate REPROVADO: divergencia relativa > ${args.threshold} (run ${result.recordedRunId})`);
+        setExitCode(1);
+      }
+    }
   } finally {
     await pool.end();
     clickhouse.close();

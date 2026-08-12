@@ -563,6 +563,7 @@ describe.skipIf(!postgresAvailable)('persistencia historica no Postgres real', (
           '005_dev_metrics_monthly.sql',
           '006_sync_devs.sql',
           '007_sync_repos_orgs.sql',
+          '008_reconcile_runs.sql',
         ]);
 
         await recordLanguageCoverage(pool, fakeReport({}));

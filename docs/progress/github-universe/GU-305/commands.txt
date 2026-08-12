@@ -1,0 +1,103 @@
+# GU-305 — Comandos executados e saidas resumidas (2026-08-12)
+
+Ambiente: PowerShell 5.1, cwd = raiz do monorepo. Stack local (Docker): postgres porta
+5434 (remapeada), clickhouse 8123/9100, minio 9010/9011. `$env:PGPORT="5434"` e
+`$env:GU_ENV="dev"` definidos antes de rodar qualquer comando.
+
+## 1. Verificacao isolada do novo arquivo (comando oficial do verify)
+
+    > pnpm --filter @gu/pipeline test src/aggregate/reconcile.test.ts --no-cache
+
+    Test Files  1 passed (1)
+         Tests  37 passed (37)
+    Duration  9.61s
+
+## 2. Typecheck do monorepo inteiro (vitest nao checa tipos)
+
+    > pnpm -r typecheck
+
+    Tasks: 5 successful, 5 total      # Done in 39s — 0 erros
+
+## 3. Lint
+
+    > pnpm lint
+
+    Tasks: 5 successful, 5 total
+    0 problems
+
+## 4. Suite completa (schema + pipeline), PG real via PGPORT=5434
+
+    > pnpm -r test --maxWorkers=1
+
+    @gu/schema:   307 passed (307)
+    @gu/pipeline: 331 passed (331)   # antes: 601 total; agora 638 (schema 307 + pipeline 331)
+    Duration: ~4min
+
+## 5. Migrations no stack real (estava em 006)
+
+    > pnpm --filter @gu/pipeline migrate:up
+
+    [migrations] 2 applied: 007_mv_dev_commits_monthly.sql, 008_reconcile_runs.sql
+
+## 6. CLI real — reconcile standalone (aceites 2/3/5 em dados reais)
+
+    > pnpm pipeline reconcile
+
+    reconcile: contagens: pg=0 devs, ch=4013364 (divergencia 1.000000)
+    reconcile: amostra: 10000 devs lidos do ClickHouse (solicitados 10000; fonte tem 4013364)
+    ALERTA: 10000 dev(s) divergente(s): dev 216324164 missing_in_postgres 100.00% ... (run 1)
+
+    > pnpm pipeline reconcile --gate *> outputs/reconcile-gate-real-run.log
+    # gate REPROVADO: divergencia ... > 0.001 (run 3 registrado)
+    exit=1        # gate aborta com divergencia (caminho GU-1201); run 3 em reconcile_runs
+
+## 7. CLI real — sync-universe completo com reconcile automatico no fim (aceite 4)
+
+    > pnpm pipeline sync-universe --page-size 5000 *> outputs/sync-universe-real-run-p5000.log
+
+    [sync-universe] orgs concluido: 607 lidas, 607 inseridas, 0 atualizadas,
+                    359 membros inseridos, 290 unresolved
+    [sync-universe] repos concluido: ... (39k repos)
+    [sync-universe] metrics concluido: 4265906 lidos, 4265906 inseridos, 0 atualizados
+                    (janela 202508..202608, 133552ms)
+    [sync-universe] reconcile: contagens: pg=607 devs, ch=4013364 (divergencia 0.999849)
+    [sync-universe] reconcile: run 2 registrado em reconcile_runs (status divergent)
+    [sync-universe] reconcile DIVERGENTE (limiar 0.001, 278ms)
+    [sync-universe] ALERTA: reconciliacao DIVERGENTE detectada (run 2)
+    exit=0        # pipeline termina; alerta nao derruba o run
+
+## 8. Auditoria no banco real
+
+    > docker exec universe-postgres psql -U postgres -d universe -tAc \
+      "SELECT run_id, status, pg_dev_count, ch_dev_count, counts_divergence,
+              divergent_rows, sample_size FROM reconcile_runs ORDER BY run_id"
+
+    1|divergent|0|4013364|1.000000|10000|10000
+    2|divergent|607|4013364|0.999849|10000|10000
+    3|divergent|607|4013364|0.999849|10000|10000   # run do --gate (exit 1)
+
+    > docker exec universe-postgres psql -U postgres -d universe -tAc \
+      "SELECT metric, count(*) FROM reconcile_divergences GROUP BY metric"
+
+    missing_in_postgres|30000      # 10k por run (runs 1, 2 e 3)
+
+## 9. Tentativas que documentam achados de dados reais (GU-303/GU-304)
+
+    > pnpm pipeline sync-devs --page-size 50000
+    [ERROR][@clickhouse/client] Query: HTTP request error. Field value too long
+    # query_params {ids:Array(UInt32)} com 50k ids estoura o limite HTTP do CH 24.8
+
+    > pnpm pipeline sync-devs --page-size 5000   (scan completo, 4.013.364 devs / 803 paginas)
+    # commit final abortou: duplicate key value violates unique constraint
+    # "devs_login_uidx" -> colisao de login (renomeacao + argMax stale), retry infinito
+    # (detalhe em summary.md, ACHADO 2; log: outputs/sync-devs-real-run.log)
+
+    > pnpm pipeline sync-universe --page-size 50000
+    # mesmo "Field value too long" em REPO_NAMES_SQL (sync-repos) — achado 1
+    # (log: outputs/sync-universe-real-run-p50000.log)
+
+## 10. DDL aplicado no ClickHouse real (tabelas nunca existiam)
+
+    > docker exec universe-clickhouse clickhouse-client --multiquery \
+      -f infra/clickhouse/mv_dev_totals.sql
+    # mv_dev_totals (4.013.364 devs) + mv_dev_totals_stage criadas
