@@ -57,6 +57,9 @@ import {
   SYNC_DEVS_PAGE_SIZE,
   syncDevs,
 } from './aggregate/sync-devs.js';
+import { syncMetrics } from './aggregate/sync-metrics.js';
+import { syncOrgs } from './aggregate/sync-orgs.js';
+import { syncRepos } from './aggregate/sync-repos.js';
 import { refreshDevTotals } from './aggregate/totals.js';
 import {
   GH_ARCHIVE_START,
@@ -298,10 +301,14 @@ async function runCli(argv: readonly string[]): Promise<void> {
     await runSyncDevs(argv.slice(1));
     return;
   }
+  if (subcommand === 'sync-universe') {
+    await runSyncUniverse(argv.slice(1));
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'resolve-language' | 'coverage')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'resolve-language' | 'coverage')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -601,6 +608,42 @@ async function runSyncDevs(argv: readonly string[]): Promise<void> {
         `${result.atualizados} atualizados, ${result.marcados} marcados, ` +
         `${result.semLogin} sem login (refresh: ${refresh.devs} devs em ${refresh.elapsedMs}ms; ` +
         `sync em ${result.elapsedMs}ms)`,
+    );
+  } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+/**
+ * Sync L3 de repos, orgs e metricas mensais (GU-304). RODA EM ORDEM:
+ * orgs -> repos -> metrics — o sync de repos resolve owner por login em devs
+ * (orgs entram em devs por este sync; 'sync-devs' do GU-303 roda antes para
+ * os devs de pessoa existirem).
+ */
+async function runSyncUniverse(argv: readonly string[]): Promise<void> {
+  const args = parseSyncDevsArgs(argv);
+  const log = (message: string): void => console.log(`[sync-universe] ${message}`);
+  const pool = new Pool({ ...pgConfigFromEnv(), max: 4 });
+  const clickhouse = createClient(clickhouseConfigFromEnv());
+  try {
+    const orgs = await syncOrgs({ clickhouse, pool, log: (m) => log(`orgs: ${m}`) });
+    log(
+      `orgs concluido: ${orgs.lidos} lidas, ${orgs.inseridos} inseridas, ` +
+        `${orgs.atualizados} atualizadas, ${orgs.membrosInseridos} membros inseridos, ` +
+        `${orgs.unresolved} unresolved (${orgs.elapsedMs}ms)`,
+    );
+    const repos = await syncRepos({ clickhouse, pool, pageSize: args.pageSize, log: (m) => log(`repos: ${m}`) });
+    log(
+      `repos concluido: ${repos.lidos} lidos, ${repos.inseridos} inseridos, ` +
+        `${repos.atualizados} atualizados, ${repos.unresolved} unresolved ` +
+        `(${repos.elapsedMs}ms)`,
+    );
+    const metrics = await syncMetrics({ clickhouse, pool, log: (m) => log(`metrics: ${m}`) });
+    log(
+      `metrics concluido: ${metrics.lidos} lidos, ${metrics.inseridos} inseridos, ` +
+        `${metrics.atualizados} atualizados (janela ${metrics.windowStart}..${metrics.windowEnd}, ` +
+        `${metrics.elapsedMs}ms)`,
     );
   } finally {
     await pool.end();

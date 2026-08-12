@@ -21,7 +21,7 @@ Formato:
 | L0 — Fundacao | GU-001 a GU-008 | 8/8 | Todos |
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
-| L3 — Agregacao | GU-301 a GU-305 | 3/5 | Dados |
+| L3 — Agregacao | GU-301 a GU-305 | 4/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
@@ -31,7 +31,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **22/76** (+2 DEFERRED) | |
+| **Total** | | **23/76** (+2 DEFERRED) | |
 
 ## Gates
 
@@ -51,6 +51,32 @@ Tres tasks bloqueiam o resto do projeto e nao podem ser puladas:
 | GU-1102 — broadcaster WebSocket | Exige processo de longa duracao (Durable Objects, plano pago) |
 
 Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas tasks e aceitar custo recorrente.
+
+---
+
+## GU-304 — Sync de repos, orgs e metricas mensais
+**Data:** 2026-08-12 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-304/
+
+- Implementacao pronta em sessao anterior SEM commit/evidencia/status — retomada fechou:
+  `sync-repos.ts` (planetas de mv_repo_stars + nomes argMaxMerge + owner por login +
+  orbita deterministica FNV-1a: ecc 0.05+high*0.15, raio 10+low*40, speed 1.5/raiz(raio),
+  SDD Sec 14; stage persistente por scan_id + repos_sync_unresolved, sem mark — fonte
+  cumulativa), `sync-orgs.ts` (slice MemberEvent agregado em UMA query CH + stream com
+  backpressure, org vira dev honesto DO NOTHING, org_members nunca decai, membro fora de
+  devs = unresolved logado) e `sync-metrics.ts` (janela [ref-12, ref] com ref do relogio
+  do CH, keyset 2-colunas, upsert convergente sem stage — run completo reescreve a janela;
+  rotacao DROP PARTITION ao fim, provada: 14o mes cai, sobram 13). Migration 007
+  (stage + unresolved) e CLI `pipeline sync-universe` (orgs -> repos -> metrics).
+- **6 bugs de teste + 1 codigo morto corrigidos na retomada:** repo_name generico
+  `owner/repo_N` nos eventos do teste de repos fazia 4 unresolved (MV devolvia o nome
+  errado; prefixo 'owner' fora de devs) — confirmado por probe real no CH antes do fix;
+  bob nunca era inserido (`id % 50` com 14 eventos); chave falsa `2026-05-01` vs
+  `2025-07-01`; `metricsWindowStartMonth(100001)` era valido; stars/forks INT voltam
+  numeric; `ownerLogin` nao usado em normalizeRepoRow.
+- Suite cheia **601/601 (schema 307 + pipeline 294)** com `--maxWorkers=1`; typecheck 5/5,
+  lint 0. Flakiness paralela pre-existente re-mediu (beforeAll 60s sob carga do Docker),
+  sequencial verde. Stack local remapeado em `infra/docker/.env` (5433->5434,
+  9000/9001->9010/9011 — stack do InsightFlow ocupa as portas; contrato `.env.example` intacto).
 
 ---
 

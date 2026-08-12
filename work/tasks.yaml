@@ -654,7 +654,13 @@ tasks:
       - packages/pipeline/src/aggregate/sync-repos.ts
       - packages/pipeline/src/aggregate/sync-orgs.ts
       - packages/pipeline/src/aggregate/sync-metrics.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-304
+    completedAt: 2026-08-12T12:20:00-03:00
+    riskNotes:
+      - "Implementacao pronta em sessao anterior sem commit/evidencia/status; retomada revisou, corrigiu 6 bugs de teste + 1 codigo morto (ownerLogin nao usado em normalizeRepoRow) e validou contra o stack real. VERIFY deve mutar: orbita derivada de stars/forks (saltaria entre builds), janela de metricas com aritmetica base-100 (202601-12 -> 201501), org_members com DELETE (decairia), mark de repos (fonte e cumulativa)."
+      - "Estranhar se args do sync-universe nao reusarem parseSyncDevsArgs (page-size)."
+      - "Suite cheia do monorepo 601/601 passa SEQUENCIAL (maxWorkers=1); paralela derruba beforeAll(60s) das integracoes sob carga do Docker (flakiness pre-existente GU-107/109/204/303)."
 
   - id: GU-305
     agent: test-engineer

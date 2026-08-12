@@ -129,9 +129,11 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
           ['atualizados', { data_type: 'bigint', is_nullable: 'NO' }],
           ['marcados', { data_type: 'bigint', is_nullable: 'NO' }],
           ['sem_login', { data_type: 'bigint', is_nullable: 'NO' }],
+          // GU-304 (migration 007): contagem generica de nao-resolvidos.
+          ['unresolved', { data_type: 'bigint', is_nullable: 'NO' }],
         ]),
       );
-      // GU-304 sync de repos/orgs estenderia este shape — seguir o precedente.
+      // GU-304 (migration 007) estendeu o shape com unresolved, acima.
       expect(byTable.get('devs_sync_stage')).toEqual(
         new Map<string, ColumnShape>([
           ['scan_id', { data_type: 'uuid', is_nullable: 'NO' }],
