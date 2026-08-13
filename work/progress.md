@@ -24,6 +24,18 @@ Formato:
 
 ---
 
+## GU-402 — Atribuicao de galaxia (linguagem)
+**Data:** 2026-08-13 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-402/
+
+- `packages/pipeline/src/classify/galaxy.ts` (L4-02): funcao pura `assignGalaxy` (regra da Fase 3 do ADR-atribuicao-de-linguagem com aritmetica INTEIRA de fracao — 60%/40% exatos NAO contam), processador por keyset COMPOSTO `(actor_id, repo_id)` sobre `mv_dev_language_monthly` (ClickHouse) com batch lookups em `repo_languages` (Postgres) + `mv_repo_stars` no flush, UPDATE zipped em `devs.galaxy_id` + `languages_percentages` (JSONB, migration 009), varredura final de devs sem linha na MV para `unknown`, relatorio de distribuicao por galaxia e CLI `pnpm pipeline classify-galaxies [--page-size N]`. 33 testes novos; suite **698/698**.
+- **DESVIO DO BRIEF (justificado e provado):** keyset composto em vez de `actor_id > cursor`. O cursor so avanca com o flush, o flush so acontece ao ver actor DIFERENTE — dev com linhas suficientes para encher a pagina LOOPAVA (pagina identica para sempre, medido). A posicao composta comeca a proxima pagina exatamente apos o prefixo acumulado do pendurado: progresso garantido (teste: dev de 10 repos/pageSize 3 termina em 4 paginas; fake mede a sequencia de posicoes).
+- **Bug real pego pelo CLI real:** a varredura final rodava DEPOIS do `finally` que derrubava a temp table `galaxy_processed` -> `relation does not exist`. Corrigido (varredura dentro do try); os fakes nao pegavam.
+- **Percentagens (D3):** soma EXATA 1.0 a 4 casas pelo metodo do MAIOR RESTO (1/3+1/3+1/3 = 0.3333+0.3334+0.3333, testado); JSON canonico na comparacao changed/unchanged (ordem de chaves nao reescreve linha).
+- **CLI real (Postgres local, 607 devs, MV vazia):** 1o run varre 607 -> `unknown`; 2o run 0 varridos (guard `galaxy_id IS NULL` — idempotente). Registros em pipeline_runs `done` rows=0.
+- **Registro de run reusa as constantes do GU-401** (`INSERT_RUN_RUNNING/DONE_SQL` importadas de stars.ts — SQL identico, uma unica fonte, sem ambiguidade no barrel).
+
+---
+
 ## Status por camada
 
 | Camada | Tasks | DONE | Squad |
@@ -32,7 +44,7 @@ Formato:
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
-| L4 — Classificacao | GU-401 a GU-406 | 1/6 | Dados |
+| L4 — Classificacao | GU-401 a GU-406 | 2/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
@@ -41,7 +53,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **25/76** (+2 DEFERRED) | |
+| **Total** | | **26/76** (+2 DEFERRED) | |
 
 ## Gates
 

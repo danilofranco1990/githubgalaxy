@@ -20,3 +20,4 @@ export * from './ingest/parser.js';
 export const PACKAGE_NAME = '@gu/pipeline';
 
 export * from './classify/stars.js';
+export * from './classify/galaxy.js';

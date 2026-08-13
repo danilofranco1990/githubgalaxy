@@ -287,6 +287,8 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
           ['stars_received', { data_type: 'bigint', is_nullable: 'NO' }],
           ['followers', { data_type: 'bigint', is_nullable: 'NO' }],
           ['updated_at', { data_type: 'timestamp with time zone', is_nullable: 'NO' }],
+          // GU-402: percentuais de linguagem por dev (halo cromatico da zona mista).
+          ['languages_percentages', { data_type: 'jsonb', is_nullable: 'YES' }],
         ]),
       );
       expect(byTable.get('repos')).toEqual(

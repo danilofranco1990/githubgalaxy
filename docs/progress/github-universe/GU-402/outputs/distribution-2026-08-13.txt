@@ -1,0 +1,18 @@
+
+> githubgalaxy@0.0.0 pipeline C:\Users\Danilo\Documents\Projetos\githubgalaxy
+> pnpm --filter @gu/pipeline cli "classify-galaxies"
+
+
+> @gu/pipeline@0.0.0 cli C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> tsx src/cli.ts "classify-galaxies"
+
+[classify-galaxies] iniciando (page-size 50000)
+[classify-galaxies] varredura do zero (primeiro run)
+[classify-galaxies] 607 devs sem linha na MV marcados como 'unknown' (varredura final)
+[classify-galaxies] run concluido: 0 varridos, 0 alterados, 0 ja corretos, 607 varridos-unknown (291ms)
+classify-galaxies ok (0 paginas, 291ms)
+  devs: 0 varridos (0 alterados, 0 ja corretos)
+  varredura final: 607 devs sem linha na MV -> unknown
+  galaxias: 
+  soma galaxias: 0 (== scanned: true)
+  cursor: 0 (retomada de 0)

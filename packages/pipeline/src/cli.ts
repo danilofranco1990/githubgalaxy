@@ -9,6 +9,7 @@
 //                                  [--metrics-ms N]
 //   pnpm pipeline coverage [--gate] [--threshold N]
 //   pnpm pipeline classify-stars [--page-size N]
+//   pnpm pipeline classify-galaxies [--page-size N]
 //
 // Decisoes:
 // * Subcomando obrigatorio ('ingest' | 'stats' | 'resolve-language' | 'coverage'): 'stats' mede o que o gate
@@ -60,6 +61,7 @@ import {
   syncDevs,
 } from './aggregate/sync-devs.js';
 import { classifyStars, formatClassifyReport } from './classify/stars.js';
+import { classifyGalaxies, formatGalaxyReport } from './classify/galaxy.js';
 import { syncMetrics } from './aggregate/sync-metrics.js';
 import { syncOrgs } from './aggregate/sync-orgs.js';
 import { syncRepos } from './aggregate/sync-repos.js';
@@ -327,10 +329,17 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'classify-galaxies') {
+    await runClassifyGalaxies(argv.slice(1), {
+      clickhouse: createClient(clickhouseConfigFromEnv()),
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -864,6 +873,56 @@ export async function runClassifyStars(argv: readonly string[], deps: RunClassif
     out(formatClassifyReport(result));
   } finally {
     await pool.end();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-402: classify-galaxies (atribuicao de galaxia — L4-02)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dependencias injetaveis do CLI: `clickhouse`/`pool` fakes nos testes do
+ * caminho inteiro; `setExitCode` captura o exit code sem tocar
+ * `process.exitCode` (mesmo contrato do classify-stars/reconcile/coverage).
+ */
+export interface RunClassifyGalaxiesDeps {
+  clickhouse: ClickHouseClient;
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/**
+ * Atribuicao de galaxia (GU-402): junta mv_dev_language_monthly com
+ * repo_languages, aplica a regra do ADR-atribuicao-de-linguagem por dev e
+ * grava devs.galaxy_id + devs.languages_percentages. Imprime o relatorio de
+ * distribuicao por galaxia (aceite #7). Idempotente e retomavel pelo cursor
+ * persistido (decisoes do header de classify/galaxy.ts).
+ */
+export async function runClassifyGalaxies(
+  argv: readonly string[],
+  deps: RunClassifyGalaxiesDeps,
+): Promise<void> {
+  const args = parseSyncDevsArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[classify-galaxies] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { clickhouse, pool } = deps;
+  try {
+    log(`iniciando (page-size ${args.pageSize})`);
+    let result;
+    try {
+      result = await classifyGalaxies({ clickhouse, pool, pageSize: args.pageSize, log });
+    } catch (error) {
+      log(`falha ao classificar galaxias: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatGalaxyReport(result));
+  } finally {
+    await pool.end();
+    clickhouse.close();
   }
 }
 
