@@ -289,6 +289,10 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
           ['updated_at', { data_type: 'timestamp with time zone', is_nullable: 'NO' }],
           // GU-402: percentuais de linguagem por dev (halo cromatico da zona mista).
           ['languages_percentages', { data_type: 'jsonb', is_nullable: 'YES' }],
+          // GU-403: estado temporal — buraco negro, ultimo evento, presenca no universo.
+          ['is_black_hole', { data_type: 'boolean', is_nullable: 'NO' }],
+          ['last_event_at', { data_type: 'timestamp with time zone', is_nullable: 'YES' }],
+          ['in_universe', { data_type: 'boolean', is_nullable: 'NO' }],
         ]),
       );
       expect(byTable.get('repos')).toEqual(
@@ -328,6 +332,7 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
       const indexNames = (indexes.rows as Array<{ indexname: string }>).map((row) => row.indexname);
       expect(indexNames).toEqual([
         'devs_galaxy_id_idx',
+        'devs_in_universe_idx',
         'devs_login_uidx',
         'devs_pkey',
         'org_members_dev_id_idx',

@@ -744,7 +744,9 @@ tasks:
       - pnpm --filter @gu/pipeline test src/classify/black-holes.test.ts
     filesHint:
       - packages/pipeline/src/classify/black-holes.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-403
+    completedAt: 2026-08-13T12:07:15-03:00
 
   - id: GU-404
     agent: security-reviewer

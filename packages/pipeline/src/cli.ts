@@ -10,6 +10,7 @@
 //   pnpm pipeline coverage [--gate] [--threshold N]
 //   pnpm pipeline classify-stars [--page-size N]
 //   pnpm pipeline classify-galaxies [--page-size N]
+//   pnpm pipeline classify-black-holes [--page-size N]
 //
 // Decisoes:
 // * Subcomando obrigatorio ('ingest' | 'stats' | 'resolve-language' | 'coverage'): 'stats' mede o que o gate
@@ -62,6 +63,10 @@ import {
 } from './aggregate/sync-devs.js';
 import { classifyStars, formatClassifyReport } from './classify/stars.js';
 import { classifyGalaxies, formatGalaxyReport } from './classify/galaxy.js';
+import {
+  classifyBlackHoles,
+  formatBlackHoleReport,
+} from './classify/black-holes.js';
 import { syncMetrics } from './aggregate/sync-metrics.js';
 import { syncOrgs } from './aggregate/sync-orgs.js';
 import { syncRepos } from './aggregate/sync-repos.js';
@@ -336,10 +341,17 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'classify-black-holes') {
+    await runClassifyBlackHoles(argv.slice(1), {
+      clickhouse: createClient(clickhouseConfigFromEnv()),
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -926,8 +938,57 @@ export async function runClassifyGalaxies(
   }
 }
 
-const isMain = resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url);
-if (isMain) {
+// ---------------------------------------------------------------------------
+// GU-403: classify-black-holes (deteccao de buracos negros — L4-03)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dependencias injetaveis do CLI: `clickhouse`/`pool` fakes nos testes do
+ * caminho inteiro; `setExitCode` captura o exit code sem tocar
+ * `process.exitCode` (mesmo contrato do classify-stars/galaxies).
+ */
+export interface RunClassifyBlackHolesDeps {
+  clickhouse: ClickHouseClient;
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/**
+ * Deteccao de buracos negros (GU-403): classifica o tres estados temporais
+ * (star / black-hole / out) a partir do ultimo evento de cada dev em
+ * events_raw, grava devs.is_black_hole + devs.last_event_at +
+ * devs.in_universe e imprime o relatorio. Idempotente (decisoes do header de
+ * classify/black-holes.ts).
+ */
+export async function runClassifyBlackHoles(
+  argv: readonly string[],
+  deps: RunClassifyBlackHolesDeps,
+): Promise<void> {
+  const args = parseSyncDevsArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[classify-black-holes] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { clickhouse, pool } = deps;
+  try {
+    log(`iniciando (page-size ${args.pageSize})`);
+    let result;
+    try {
+      result = await classifyBlackHoles({ clickhouse, pool, pageSize: args.pageSize, log });
+    } catch (error) {
+      log(`falha ao classificar buracos negros: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatBlackHoleReport(result));
+  } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+const isMain = resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url);if (isMain) {
   void runCli(process.argv.slice(2)).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof RangeError) {

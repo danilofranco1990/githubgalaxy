@@ -36,6 +36,17 @@ Formato:
 
 ---
 
+## GU-403 — Deteccao de buracos negros (contas inativas)
+**Data:** 2026-08-13 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-403/
+
+- `packages/pipeline/src/classify/black-holes.ts` (L4-03): modelo de TRES estados pela atividade de NENHUM tipo em `events_raw` (ClickHouse) — `star` (evento ha < 12m, inclui ana negra classe V), `black-hole` (ha 12..24m, SDD Secao 2), `out` (>= 24m ou sem evento; ADR: "nao viram nem buraco negro"). Persiste `devs.is_black_hole` + `last_event_at` (fade 30 dias, SDD Secao 15) + `in_universe` (migration 010; sem DELETE — FK `repos.owner_dev_id` e NO ACTION). Stream por keyset com pruning de particao, varredura final por temp table, CLI `pnpm pipeline classify-black-holes [--page-size N]`. 27 testes novos; suite **725/725**.
+- **Checagem de vazio por `count()`, nao por null:** `max()` de tabela vazia no ClickHouse retorna epoca (1970-01-01), nunca null — o primeiro rascunho ficaria preso no branch errado (testado com fake).
+- **Fronteiras exatas:** `last_event_at == anchor-12m` => estrela ("mais de 12 meses" e estrito); `== anchor-24m` => fora ("nos ultimos 24 meses"). Aritmetica de meses com clamp de dia de fim-de-mes (31-Mar - 1m = 28-Fev) e `toUtcDate` (DateTime do CH serializa sem fuso — sem normalizar, o instante gravado no PG deslocaria horas).
+- **Aceite #1 x #4:** o SDD diz "sem commit ha >12m"; o aceite #4 refina para "sem atividade de NENHUM tipo" — buraco negro exige ausencia total; dev com WatchEvent recente e ana negra classe V (ainda estrela). Segui o #4, documentado no header.
+- **CLI real (stack local, ~4.7M eventos):** 1o run 4.730.557 varridos (359 alterados; 248 fora do universo; 4.730.198 do stream sem linha em devs — a fatia local so tem org members; contados e logados, regra 6); 2o run idempotente (0 alterados, varredura 0). `black-hole=0` e honesto: a ancora e ~10 dias de dados, tudo a < 12m dela.
+
+---
+
 ## Status por camada
 
 | Camada | Tasks | DONE | Squad |
@@ -44,7 +55,7 @@ Formato:
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
-| L4 — Classificacao | GU-401 a GU-406 | 2/6 | Dados |
+| L4 — Classificacao | GU-401 a GU-406 | 3/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |

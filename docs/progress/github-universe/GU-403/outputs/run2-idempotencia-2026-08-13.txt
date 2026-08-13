@@ -1,0 +1,21 @@
+# GU-403 — Classify black holes — 2o run (idempotencia, 2026-08-13)
+
+Comando:
+
+    > PGPORT=5434 pnpm pipeline classify-black-holes
+
+Saida (resumo):
+
+    [classify-black-holes] pagina 95: 30557 devs (4730557 acumulados, 0 alterados, 359 corretos), cursor 312292412
+    [classify-black-holes] run concluido: 4730557 varridos, 0 alterados, 359 ja corretos, 0 fora do universo (127395ms)
+    classify-black-holes ok (95 paginas, 127395ms)
+      devs: 4730557 varridos (0 alterados, 359 ja corretos)
+      varredura final: 0 devs fora do universo (in_universe=false)
+      aviso: 4730198 devs do streaming sem linha em devs (opt-out/deletados? — contados, nunca silenciosos)
+      estados: star=4730557, black-hole=0, out=0
+      soma estados: 4730557 (== scanned: true)
+      ancora: 2026-08-03T00:59:59.000Z
+
+Idempotencia: 0 alterados (359 ja corretos) e varredura final 0 — o guard
+`in_universe = TRUE` protege devs ja excluidos e changed/unchanged nao
+reescreve estado igual (regra 6).

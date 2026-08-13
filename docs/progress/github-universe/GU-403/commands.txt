@@ -1,0 +1,62 @@
+# GU-403 — Comandos executados e saidas resumidas (2026-08-13)
+
+Ambiente: bash, cwd = raiz do monorepo. Stack local (Docker Desktop): postgres 16 na porta 5434
+(banco `universe`), clickhouse 8123/9100. events_raw com ~4.7M eventos (janela dev 24h ingerida
+em ~2026-08-03); devs com 607 linhas (orgs do sync-universe).
+
+## 1. Verificacao oficial da task (comando do verify)
+
+    > PGPORT=5434 pnpm --filter @gu/pipeline test src/classify/black-holes.test.ts --no-cache
+
+    Test Files  1 passed (1)
+         Tests  27 passed (27)
+
+## 2. Typecheck do monorepo inteiro (vitest nao checa tipos — passo separado obrigatorio)
+
+    > pnpm -r typecheck
+    packages/pipeline typecheck: Done  (todas as packages: Done)
+
+## 3. Suite completa recursiva (schema + pipeline)
+
+    > pnpm -r test
+    @gu/schema:    307 passed (6 files)
+    @gu/pipeline:  418 passed (24 files)
+    Total: 725/725  (era 698; +27 da task)
+
+    > pnpm lint  (todas as packages: Done)
+
+## 4. Migration 010 aplicada ao banco local
+
+    > PGPORT=5434 pnpm --filter @gu/pipeline migrate:up
+    schema_migrations: 1 applied, 9 skipped   (010_black_holes.sql)
+
+    > SELECT version FROM schema_migrations WHERE version='010_black_holes.sql';  => 010_black_holes.sql
+
+## 5. CLI real sobre a stack local (1o run + 2o run de idempotencia)
+
+    1o run  > PGPORT=5434 pnpm pipeline classify-black-holes
+      # saida completa em outputs/run1-2026-08-13.txt
+      - 4.730.557 devs varridos no stream (95 paginas de 50k), 359 alterados
+      - varredura final: 248 devs fora do universo (in_universe=false)
+      - 4.730.198 devs do stream sem linha em devs — contados e logados (regra 6):
+        a fatia local devs so tem os 607 membros de org sincronizados; em
+        producao o sync-universe cobre todos os actores com eventos.
+      - estados: star=4.730.557, black-hole=0, out=0 — esperado e HONESTO: a
+        ancora (max created_at = 2026-08-03) e ~10 dias de dados, todos os
+        eventos estao a < 12m da ancora, nada pode ser buraco negro ainda.
+      - 125.898ms (~2min)
+
+    2o run  > PGPORT=5434 pnpm pipeline classify-black-holes
+      # saida completa em outputs/run2-idempotencia-2026-08-13.txt
+      - 0 alterados, 359 ja corretos, varredura final 0 (guard in_universe=TRUE)
+
+## 6. Conferencias no banco
+
+    > SELECT is_black_hole, in_universe, count(*) FROM devs GROUP BY 1,2;
+      f | f | 248      (fora do universo: org members sem evento na janela)
+      f | t | 359      (no universo, estrela)
+    > SELECT count(*) FILTER (WHERE last_event_at IS NOT NULL), min(last_event_at)::date,
+             max(last_event_at)::date FROM devs WHERE in_universe;
+      359 | 2026-07-03 | 2026-08-02   (last_event_at gravado p/ a animacao de fade, SDD Secao 15)
+    > SELECT status, rows FROM pipeline_runs WHERE stage='classify-black-holes';
+      done | 4730557
