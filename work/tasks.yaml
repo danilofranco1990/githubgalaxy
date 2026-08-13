@@ -703,9 +703,12 @@ tasks:
       - pnpm --filter @gu/pipeline test src/classify/stars.test.ts
     filesHint:
       - packages/pipeline/src/classify/stars.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-401
+    completedAt: 2026-08-13T21:00:00-03:00
     riskNotes:
       - "Reimplementar limiares em SQL cria uma segunda fonte de verdade que vai divergir de packages/schema"
+      - "VERIFY deve mutar: ORDER BY nao qualificado (keyset vira lexicografico e paginas somem), limiares numericos repetidos em SQL/JS do pipeline (1, 9, 10, 49, 50, 99, 100, 199, 200, 499, 500, 1999, 2000, 9999, 10000) ou nomes de classe literais no SQL, retomada por cursor mentindo (nao usaria sync_cursors), 'changed' vs 'unchanged' invertido, relatorio de distribuicao fora do log/evidencia."
 
   - id: GU-402
     agent: data-engineer

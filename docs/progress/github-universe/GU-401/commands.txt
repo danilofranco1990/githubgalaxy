@@ -1,0 +1,67 @@
+# GU-401 — Comandos executados e saidas resumidas (2026-08-13)
+
+Ambiente: bash, cwd = raiz do monorepo. Stack local (Docker Desktop): postgres 16 container na
+porta 5434, clickhouse 8123/9100, minio 9010/9011. Postgres 16.10 nativo do Windows tambem
+disponivel na 5432 (usado apenas para o benchmark de comparacao de disco — SSD C: vs HDD D: da
+VM Docker; nada foi alterado nele alem de um banco descartavel, removido ao final).
+
+## 1. Verificacao oficial da task (comando do verify)
+
+    > PGPORT=5434 pnpm --filter @gu/pipeline test src/classify/stars.test.ts --no-cache
+
+    Test Files  1 passed (1)
+         Tests  27 passed (27)
+    Duration  10.6s   # inclui integracao REAL contra Postgres local (probe + banco proprio)
+
+## 2. Typecheck do monorepo inteiro (vitest nao checa tipos — passo separado obrigatorio)
+
+    > PGPORT=5434 pnpm -r typecheck
+    Tasks: 5 successful, 5 total — 0 erros
+
+## 3. Lint
+
+    > pnpm lint
+    Tasks: 5 successful, 5 total — 0 problems
+
+## 4. Suite completa (schema + pipeline), PG real via PGPORT=5434, maxWorkers=1
+
+    1a rodada: @gu/schema 307 passed; @gu/pipeline 357 passed | 1 failed
+       (flake PRE-EXISTENTE do GU-303: sync-devs.test.ts:683 finished_at >= started_at —
+        clock skew host Windows x VM Docker; verde isolado e verde na 2a rodada)
+    2a rodada: 665/665 (schema 307 + pipeline 358)
+
+## 5. CLI real sobre a tabela devs local (607 linhas — orgs do sync-universe, 0 classificadas)
+
+    > PGPORT=5434 PGDATABASE=universe pnpm pipeline classify-stars
+      # saida completa em outputs/distribution-2026-08-13.txt
+    [classify-stars] pagina 1: 607 devs (607 alterados, 0 ja corretos), cursor 311917810
+    [classify-stars] run concluido: 607 varridos, 607 alterados, 0 ja corretos (385ms)
+    cor: dwarf_blue=607  brilho: V=607   (dados atuais: orgs com commits 0 — esperado)
+
+## 6. Benchmark do criterio 3 (1M sinteticos, banco descartavel universe_classify_bench,
+   mesmo esquema 8 migrations) — detalhe em outputs/benchmark-1m-2026-08-13.txt
+
+    Ambiente A (VM Docker, HDD D:):   Ambiente B (nativo 5432, NVMe C:):
+      INSERT 1M:         19.343ms       INSERT 1M:         16.539ms
+      UPDATE puro 1M:    61.031ms       UPDATE puro 1M:    18.136ms
+      classify 50k:      62.073ms       classify 50k:      39.435ms
+                                        classify 500k:     28.594ms
+                                        classify 1M:       28.144ms
+      rerun (0 alt.):     4.100ms       rerun (0 alt.):    3.300ms
+
+    Extrapolacao linear 30M: SSD + --page-size>=500k => ~14,1min (<15min — ATENDE);
+    default 50k no SSD => ~19,7min; HDD da VM => ~31min. Rerun estavel => ~1,65min.
+
+    Comandos do benchmark (ambiente B):
+      > CREATE DATABASE universe_classify_bench; pnpm --filter @gu/pipeline migrate:up
+        (8 applied, 0 skipped)
+      > INSERT 1M via generate_series(1,1000000) com (i*137)%15000 / (i*7919)%600
+      > PGPORT=5432 PGDATABASE=universe_classify_bench pnpm pipeline classify-stars \
+          [--page-size 500000 | 1000000]
+      > DROP DATABASE universe_classify_bench WITH (FORCE)  — removido ao final
+
+## 7. Limpeza
+
+    - universo_classify_bench (5434 e 5432): removidos — DROP DATABASE WITH (FORCE)
+    - universe_test_classify_pg: criado/destruido pelos proprios testes (beforeAll/afterAll)
+    - banco de manutencao `postgres` (5434): conferido SEM tabelas de app (nada contaminado)

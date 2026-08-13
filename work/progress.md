@@ -14,6 +14,16 @@ Formato:
 
 ---
 
+## GU-401 — Classificacao em massa de cor e brilho
+**Data:** 2026-08-13 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-401/
+
+- `packages/pipeline/src/classify/stars.ts`: funcao pura `classifyStar` (delega a `colorClass()`/`brightnessClass()` de @gu/schema), processador por keyset sobre devs com UPDATE batched (unnest zipped), retomada por cursor em `sync_cursors` (stage `classify-devs`, sem migration nova) e relatorio de distribuicao. CLI `pnpm pipeline classify-stars [--page-size N]`. 27 testes novos (unit + 4 integracao real PG). Suite 665/665.
+- **Bug real descoberto na integracao:** `SELECT dev_id::text ... ORDER BY dev_id` resolve o ORDER BY para a COLUNA DE SAIDA (text) e ordena LEXICOGRAFICAMENTE — keyset andava torto e paginas sumiam. Fix: `ORDER BY devs.dev_id` qualificado + teste de shape que o exige.
+- **Criterio 3 (30M < 15min):** medicao real 1M em 2 ambientes + extrapolacao linear: SSD nativo (C: NVMe) com `--page-size >= 500k` => 30M ~= 14,1min (ATENDE, margem ~6%); HDD da VM Docker => ~31min (gargalo fisico de escrita MVCC — UPDATE puro 1M = 61s vs 18s no SSD); default 50k no SSD => ~19,7min (custo de commit por pagina). Rerun estavel: 1M = 3,3s => 30M ~= 1,65min. Default 50k mantido; follow-up: backfill com `--page-size 500000` no nativo.
+- **Flake pre-existente registrado:** sync-devs.test.ts:683 (`finished_at >= started_at`) — skew de relogio host x VM Docker; verde no re-run.
+
+---
+
 ## Status por camada
 
 | Camada | Tasks | DONE | Squad |
@@ -22,7 +32,7 @@ Formato:
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
-| L4 — Classificacao | GU-401 a GU-406 | 0/6 | Dados |
+| L4 — Classificacao | GU-401 a GU-406 | 1/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
@@ -31,7 +41,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **24/76** (+2 DEFERRED) | |
+| **Total** | | **25/76** (+2 DEFERRED) | |
 
 ## Gates
 

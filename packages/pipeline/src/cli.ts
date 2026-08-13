@@ -8,6 +8,7 @@
 //   pnpm pipeline resolve-language [--once] [--poll-ms N] [--page-size N]
 //                                  [--metrics-ms N]
 //   pnpm pipeline coverage [--gate] [--threshold N]
+//   pnpm pipeline classify-stars [--page-size N]
 //
 // Decisoes:
 // * Subcomando obrigatorio ('ingest' | 'stats' | 'resolve-language' | 'coverage'): 'stats' mede o que o gate
@@ -58,6 +59,7 @@ import {
   SYNC_DEVS_PAGE_SIZE,
   syncDevs,
 } from './aggregate/sync-devs.js';
+import { classifyStars, formatClassifyReport } from './classify/stars.js';
 import { syncMetrics } from './aggregate/sync-metrics.js';
 import { syncOrgs } from './aggregate/sync-orgs.js';
 import { syncRepos } from './aggregate/sync-repos.js';
@@ -319,10 +321,16 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'classify-stars') {
+    await runClassifyStars(argv.slice(1), {
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -809,6 +817,53 @@ export async function runReconcileCli(argv: readonly string[], deps: RunReconcil
   } finally {
     await pool.end();
     clickhouse.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-401: classify-stars (classificacao em massa — L4-01)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dependencias injetaveis do CLI: `pool` fake nos testes do caminho inteiro;
+ * `setExitCode` captura o exit code sem tocar `process.exitCode` (mesmo
+ * contrato do reconcile/coverage).
+ */
+export interface RunClassifyStarsDeps {
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/**
+ * Classificacao em massa de cor e brilho (GU-401): aplica colorClass()/
+ * brightnessClass() de @gu/schema sobre toda a fatia `devs`, grava o delta em
+ * devs.color_class/brightness_class e imprime o relatorio de distribuicao
+ * (aceite #5). Idempotente e retomavel pelo cursor persistido (decisao do
+ * header de classify/stars.ts).
+ */
+export async function runClassifyStars(argv: readonly string[], deps: RunClassifyStarsDeps): Promise<void> {
+  // Contrato de args identico ao sync-devs: so --page-size (GU-304 registrou
+  // que os syncs reusam parseSyncDevsArgs — classify-stars faz o mesmo).
+  const args = parseSyncDevsArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[classify-stars] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { pool } = deps;
+  try {
+    log(`iniciando (page-size ${args.pageSize})`);
+    let result;
+    try {
+      result = await classifyStars({ pool, pageSize: args.pageSize, log });
+    } catch (error) {
+      log(`falha ao classificar: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatClassifyReport(result));
+  } finally {
+    await pool.end();
   }
 }
 

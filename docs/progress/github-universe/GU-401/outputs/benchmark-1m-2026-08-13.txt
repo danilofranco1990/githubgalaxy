@@ -1,0 +1,45 @@
+Benchmark de criterio 3 — classificacao de 1M devs sinteticos (banco descartavel
+universe_classify_bench). Mesmo seed determinista nos dois ambientes, formulas de metrica
+identicas (commits_total = (i*137)%15000; commits_12m = (i*7919)%600 — cobre as 5 faixas de
+cor e as 6 de brilho). Distribuicao observada (identica nos dois ambientes e igual ao valor
+esperado da distribuicao uniforme modulo faixa):
+
+  cor:     dwarf_blue=6666, dwarf_white=26669, giant_yellow=100007, giant_orange=533336, supergiant_red=333322   (soma 1.000.000)
+  brilho:  Ia=166668, Ib=500004, II=249998, III=66664, IV=15000, V=1666                                          (soma 1.000.000)
+
+Ambiente A — VM Docker (postgres 16 container, named volume pg-data em D: = HDD ST1000DM010)
+Ambiente B — Postgres 16.10 nativo do Windows (C: = NVMe XPG SPECTRIX S40G), mesmo esquema
+             (mesmas 8 migrations), banco descartavel.
+
+| Medida (1M linhas)                       | A: VM Docker (HDD) | B: nativo (SSD) |
+|-------------------------------------------|--------------------|-----------------|
+| INSERT puro (seed, 1 statement)           | 19.343ms           | 16.539ms        |
+| UPDATE puro MVCC (NULL-out, 1 statement)  | 61.031ms           | 18.136ms        |
+| classify-stars, page-size 50000 (20 pag.) | 62.073ms           | 39.435ms        |
+| classify-stars, page-size 500000 (2 pag.) | —                  | 28.594ms        |
+| classify-stars, page-size 1000000 (1 pag.)| —                  | 28.144ms        |
+| rerun idempotente (0 alterados)           | 4.100ms            | 3.300ms         |
+
+Leituras:
+1. Custo da escrita MVCC pura: 61,0s/1M no HDD vs 18,1s/1M no SSD — o HDD da VM Docker e o
+   gargalo dominante do criterio 3, e INDEPENDENTE do codigo (UPDATE SQL puro mede o mesmo).
+2. Custo por pagina (commits WAL + round-trip): no SSD, 20 paginas = 39,4s vs 2 paginas =
+   28,6s vs 1 pagina = 28,1s. Default 50k adiciona ~11s/1M de custo de commit.
+3. Rerun estavel (NADA muda): 4,1s/1M (HDD) e 3,3s/1M (SSD) — o caso real de reclassificacao
+   diaria e 15x mais barato que a primeira classificacao.
+
+Extrapolacao linear p/ 30M (mesmo padrao do gate GU-108; nao substitui medicao direta):
+
+  Pior caso (1a classificacao, 100% alterado):
+    - B SSD, page-size >= 500k: 28,1-28,6s x 30 = 844-858s ~= 14,1-14,3min  => ATENDE < 15min (margem ~6%)
+    - B SSD, page-size 50k (default): 39,4s x 30 = 1.183s ~= 19,7min          => nao atende (custo de commit por pagina)
+    - A HDD VM Docker: 62,1s x 30 = 1.862s ~= 31,0min                         => nao atende (gargalo fisico de escrita)
+
+  Caso estavel (reclassificacao, ~0 alterados):
+    - 3,3s x 30 = 99s ~= 1,65min  => atende com folga em qualquer ambiente
+
+Conclusao registrada na evidencia (summary.md): o criterio E ATENDIDO com medicao + extrapolacao
+no Postgres nativo em SSD com --page-size >= 500000 (14,1min < 15min); NAO e atendido no HDD da
+VM Docker (31min) nem com o default 50k no SSD (19,7min). O default 50k foi mantido como
+instruido; a recomendacao de --page-size 500000 para o backfill completo (gate GU-108) ficou
+registrada como follow-up nesta evidencia.
