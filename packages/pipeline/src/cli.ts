@@ -11,6 +11,7 @@
 //   pnpm pipeline classify-stars [--page-size N]
 //   pnpm pipeline classify-galaxies [--page-size N]
 //   pnpm pipeline classify-black-holes [--page-size N]
+//   pnpm pipeline apply-opt-out
 //
 // Decisoes:
 // * Subcomando obrigatorio ('ingest' | 'stats' | 'resolve-language' | 'coverage'): 'stats' mede o que o gate
@@ -67,6 +68,7 @@ import {
   classifyBlackHoles,
   formatBlackHoleReport,
 } from './classify/black-holes.js';
+import { applyOptOut, formatOptOutReport } from './classify/opt-out.js';
 import { syncMetrics } from './aggregate/sync-metrics.js';
 import { syncOrgs } from './aggregate/sync-orgs.js';
 import { syncRepos } from './aggregate/sync-repos.js';
@@ -348,10 +350,16 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'apply-opt-out') {
+    await runApplyOptOut(argv.slice(1), {
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'apply-opt-out')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -985,6 +993,54 @@ export async function runClassifyBlackHoles(
   } finally {
     await pool.end();
     clickhouse.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-404: apply-opt-out (lista de exclusao — L4-06)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dependencias injetaveis do CLI: `pool` fake nos testes do caminho inteiro;
+ * `setExitCode` captura o exit code sem tocar `process.exitCode` (mesmo
+ * contrato dos demais runs).
+ */
+export interface RunApplyOptOutDeps {
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/**
+ * Aplica a lista de opt-out (GU-404): resolve login -> dev/org, exclui em
+ * ordem FK-safe (repos, vinculos, central, org, dev) e imprime o relatorio
+ * com TODAS as contagens (regra 6). Rodar ANTES da espacializacao (L5).
+ * Nenhum argumento — a lista mora na tabela opt_outs (migration 011).
+ */
+export async function runApplyOptOut(argv: readonly string[], deps: RunApplyOptOutDeps): Promise<void> {
+  if (argv.length > 0) {
+    throw new RangeError(
+      `argumento desconhecido: ${JSON.stringify(argv[0])} (apply-opt-out nao recebe argumentos — a lista mora em opt_outs)`,
+    );
+  }
+  const log = deps.log ?? ((message: string): void => console.log(`[apply-opt-out] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { pool } = deps;
+  try {
+    log('iniciando');
+    let result;
+    try {
+      result = await applyOptOut({ pool, log });
+    } catch (error) {
+      log(`falha ao aplicar opt-out: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatOptOutReport(result));
+  } finally {
+    await pool.end();
   }
 }
 

@@ -347,6 +347,40 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
     }
   }, TEST_TIMEOUT_MS);
 
+  it('creates opt_outs with the GU-404 contract (login PK, requested_at, source)', async () => {
+    const pool = await recreateTestDb();
+    try {
+      await runMigrations(pool, defaultMigrationsDir(import.meta.url));
+      const reg = await pool.query("SELECT to_regclass('opt_outs') AS name");
+      expect(reg.rows[0]?.name).toBe('opt_outs');
+      const columns = await pool.query(
+        `SELECT column_name, data_type, is_nullable
+         FROM information_schema.columns
+         WHERE table_name = 'opt_outs'
+         ORDER BY ordinal_position`,
+      );
+      expect(
+        (columns.rows as Array<{ column_name: string; data_type: string; is_nullable: string }>).map(
+          (row) => [row.column_name, row.data_type, row.is_nullable],
+        ),
+      ).toEqual([
+        ['login', 'text', 'NO'],
+        ['requested_at', 'timestamp with time zone', 'NO'],
+        ['source', 'text', 'NO'],
+      ]);
+      const pk = await pool.query(
+        `SELECT a.attname
+         FROM pg_index i
+         JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+         WHERE i.indrelid = 'opt_outs'::regclass AND i.indisprimary
+         ORDER BY a.attnum`,
+      );
+      expect(pk.rows.map((r) => (r as { attname: string }).attname)).toEqual(['login']);
+    } finally {
+      await pool.end();
+    }
+  }, TEST_TIMEOUT_MS);
+
   it('enforces the u32 domain on devs.dev_id: 4294967295 accepted, 0 and 4294967296 rejected', async () => {
     const pool = await recreateTestDb();
     try {

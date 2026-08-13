@@ -764,9 +764,11 @@ tasks:
     filesHint:
       - packages/pipeline/src/classify/opt-out.ts
       - docs/PRIVACY.md
-    status: TODO
+    status: DONE
     riskNotes:
       - "R-09: o universo expoe perfil de ~30M pessoas reais. Opt-out honrado e requisito, nao cortesia."
+    completedAt: 2026-08-13T14:16:00-03:00
+    evidencePath: docs/progress/github-universe/GU-404
 
   - id: GU-405
     agent: data-engineer

@@ -47,6 +47,17 @@ Formato:
 
 ---
 
+## GU-404 — Lista de opt-out aplicada na classificacao
+**Data:** 2026-08-13 · **Agent:** security-reviewer · **Evidencia:** docs/progress/github-universe/GU-404/
+
+- `packages/pipeline/src/classify/opt-out.ts` (L4-06) + `infra/postgres/migrations/011_opt_outs.sql` + `docs/PRIVACY.md`: `applyOptOut()` le `opt_outs` (login PK, requested_at, source — SEM FK, o login pode nao estar em devs), resolve por `lower(login)` contra devs E orgs (caixa nao importa) e exclui em ordem FK-safe (REPOS -> MEMBERS -> DETACH central -> ORGS -> DEVS — FKs sao NO ACTION, sem CASCADE na migration 004). Roda ANTES da espacializacao (regra 8): tiles leem a mesma fatia limpa, sem buraco visivel. CLI `pnpm pipeline apply-opt-out`; run em pipeline_runs (mesmas constantes do GU-401). 16 testes novos (13 fakes + 3 integracao PG real, migrations 001..011); suite **742/742**.
+- **Idempotente e contado (regra 6):** pedido nao some apos aplicar; rodar de novo reporta unmatched LOGADO ("ja excluido, nunca sincronizado ou renomeado"), nunca erro. Re-inclusao = `DELETE FROM opt_outs` (sync rele o ClickHouse inteiro). Fonte historica no ClickHouse nao e apagada — quem sai do universo sai da fatia servida (PRIVACY.md).
+- **CLI real (stack local):** run 1 com dev sintetico em caixa diferente resolveu e excluiu dev+repo (pipeline_runs done rows=1); run 2 idempotente (0 excluidos, unmatched logado); run 3 re-inclusao ("opt_outs vazio", dev presente). Fatia local ficou como estava (607 devs reais intocados).
+- **Achados:** template literals SQL com `\n` inicial falsavam `startsWith` — fake passou a logar `sql.trim()`; `INSERT_RUN_*` importados mas nao re-exportados (undefined silencioso, mesma licao do GU-403); fake de pool precisou de `connect()`/`end()`.
+- **Tiles:** aceite "nao aparece em nenhum tile" garantido por construcao (fatia ja limpa antes do tiler); teste de tiles reaplicado no aceite do GU-406.
+
+---
+
 ## Status por camada
 
 | Camada | Tasks | DONE | Squad |
@@ -55,7 +66,7 @@ Formato:
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
-| L4 — Classificacao | GU-401 a GU-406 | 3/6 | Dados |
+| L4 — Classificacao | GU-401 a GU-406 | 4/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
