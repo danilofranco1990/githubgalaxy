@@ -786,9 +786,12 @@ tasks:
       - pnpm --filter @gu/pipeline test src/classify/nebulas.test.ts
     filesHint:
       - packages/pipeline/src/classify/nebulas.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-405
+    completedAt: 2026-08-14T11:15:00-03:00
     riskNotes:
       - "Cobertura de topics depende do mesmo worker de GU-204 — nebulosas ficam esparsas enquanto a resolucao de repos avanca"
+      - "Implementacao ja existia em HEAD (commit 31cd0a5) com a task TODO e sem evidencia — mesmo padrao de GU-205; esta execucao verificou e registrou evidencia, sem alterar codigo"
 
   - id: GU-406
     agent: data-engineer

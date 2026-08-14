@@ -69,6 +69,18 @@ Formato:
 
 ---
 
+## GU-405 — Derivacao de nebulosas a partir de topicos de repositorio
+**Data:** 2026-08-14 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-405/
+
+- `packages/pipeline/src/classify/nebulas.ts` (L4-05): agrupa repos por (galaxia, topic) de `repo_languages.topics` (GU-204, sem request extra), conta repos + commits por topic (`mv_repo_commits_monthly`, sum sem filtro de mes = regra 7), aplica blocklist (default substituivel via `--blocklist`), massa minima (default 500) e top N por galaxia (default 20 — ordenacao deterministic repoCount DESC, commitCount DESC, nome ASC), calcula centroide (media das posicoes dos DONOS dos repos com a tag, NULL nunca fabricado — regra 7), raio (`scale * cbrt(repoCount)`) e densidade (repos da tag / totais da galaxia, [0,1]) e persiste em `nebulas` (migration 012) por substituicao atomica DELETE+INSERT (idempotente). CLI `classify-nebulas [--page-size N] [--top-n N] [--min-repos N] [--blocklist a,b]`, stage `classify-nebulas` em pipeline_runs, export no index. **23 testes novos** (puras + shapes de SQL sem limiar + fakes PG/CH + CLI com deps injetaveis); typecheck 4/4, lint 4/4, suite `pnpm -r test` schema 307 + pipeline 490.
+- **Galaxia do repo = `repo_languages.language`**, nao `devs.galaxy_id` (que e a galaxia do DEV, GU-402) — repo com topics e linguagem NULL (404/451/403) fica fora, contado em `reposWithoutLanguage`, nunca silencioso (regra 6).
+- **Pares (galaxy, topic) sao a unidade** (react TS != react JS): id `neb_<galaxia>_<topic>` estavel entre builds, colisao de slug com sufixo deterministico. Todos os limiares moram no TS, nenhum vaza para o SQL (regra 2).
+- **Centroide NULL em build fresco** (L5 roda depois da L4): a derivacao conta repos sem owner/posicao (`reposWithoutOwner`/`reposUnpositioned` no relatorio); quem decide o que fazer com NULL e o writer do manifest (GU-604).
+- **Mutacoes de saneamento:** neutralizar a blocklist derruba a suite inteira (exit 1); `topN+1` derruba 1 teste — os testes nao sao espelho da implementacao.
+- **Precedente de HEAD registrado:** implementacao ja existia em HEAD (commit `31cd0a5`) com a task `TODO` e sem evidencia — mesmo padrao do GU-205; esta execucao verificou (suites + mutacoes) e registrou a evidencia sem alterar codigo. Blocker ambiental herdado (memoria do host Docker) registrado no summary.
+
+---
+
 ## Status por camada
 
 | Camada | Tasks | DONE | Squad |
@@ -77,7 +89,7 @@ Formato:
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
-| L4 — Classificacao | GU-401 a GU-406 | 5/6 | Dados |
+| L4 — Classificacao | GU-401 a GU-406 | 6/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
@@ -86,7 +98,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **27/76** (+2 DEFERRED) | |
+| **Total** | | **28/76** (+2 DEFERRED) | |
 
 ## Gates
 
