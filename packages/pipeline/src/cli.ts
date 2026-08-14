@@ -13,6 +13,7 @@
 //   pnpm pipeline classify-black-holes [--page-size N]
 //   pnpm pipeline classify-nebulas [--page-size N] [--top-n N] [--min-repos N]
 //                                   [--blocklist a,b,c]
+//   pnpm pipeline classify-constellations [--page-size N] [--top-n N]
 //   pnpm pipeline apply-opt-out
 //
 // Decisoes:
@@ -78,6 +79,12 @@ import {
   classifyNebulas,
   formatNebulaReport,
 } from './classify/nebulas.js';
+import {
+  CLASSIFY_CONSTELLATIONS_PAGE_SIZE,
+  CONSTELLATION_TOP_N_DEFAULT,
+  classifyConstellations,
+  formatConstellationReport,
+} from './classify/constellations.js';
 import { applyOptOut, formatOptOutReport } from './classify/opt-out.js';
 import { syncMetrics } from './aggregate/sync-metrics.js';
 import { syncOrgs } from './aggregate/sync-orgs.js';
@@ -367,6 +374,13 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'classify-constellations') {
+    await runClassifyConstellations(argv.slice(1), {
+      clickhouse: createClient(clickhouseConfigFromEnv()),
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
   if (subcommand === 'apply-opt-out') {
     await runApplyOptOut(argv.slice(1), {
       pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
@@ -376,7 +390,7 @@ async function runCli(argv: readonly string[]): Promise<void> {
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'apply-opt-out')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -1121,6 +1135,98 @@ export async function runClassifyNebulas(
       return;
     }
     out(formatNebulaReport(result));
+  } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-406: classify-constellations (agregacao de constelacoes — L4-06)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dependencias injetaveis do CLI: `clickhouse`/`pool` fakes nos testes do
+ * caminho inteiro; `setExitCode` captura o exit code sem tocar
+ * `process.exitCode` (mesmo contrato dos demais runs).
+ */
+export interface RunClassifyConstellationsDeps {
+  clickhouse: ClickHouseClient;
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/** Args parseados do classify-constellations. */
+export interface ParsedConstellationsArgs {
+  pageSize: number;
+  topN: number;
+}
+
+/**
+ * Parse puro do classify-constellations: page-size e top-n (padroes do
+ * modulo). Desconhecido -> RangeError (exit 1 no main).
+ */
+export function parseConstellationsArgs(argv: readonly string[]): ParsedConstellationsArgs {
+  const args: ParsedConstellationsArgs = {
+    pageSize: CLASSIFY_CONSTELLATIONS_PAGE_SIZE,
+    topN: CONSTELLATION_TOP_N_DEFAULT,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--page-size': {
+        args.pageSize = parsePositiveInt('--page-size', value);
+        i += 1;
+        break;
+      }
+      case '--top-n': {
+        args.topN = parsePositiveInt('--top-n', value);
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+/**
+ * Agregacao de constelacoes (GU-406): ranking das orgs por soma de commits
+ * dos membros, recorte explicito nas top N (default 2000), centroide e no
+ * central por org, e persistencia em `constellations` (migration 013).
+ * Imprime o relatorio com TODAS as contagens de corte (regra 6). Idempotente
+ * (substituicao atomica).
+ */
+export async function runClassifyConstellations(
+  argv: readonly string[],
+  deps: RunClassifyConstellationsDeps,
+): Promise<void> {
+  const args = parseConstellationsArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[classify-constellations] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { clickhouse, pool } = deps;
+  try {
+    log(`iniciando (page-size ${args.pageSize}, top-n ${args.topN})`);
+    let result;
+    try {
+      result = await classifyConstellations({
+        clickhouse,
+        pool,
+        pageSize: args.pageSize,
+        topN: args.topN,
+        log,
+      });
+    } catch (error) {
+      log(`falha ao classificar constelacoes: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatConstellationReport(result));
   } finally {
     await pool.end();
     clickhouse.close();

@@ -806,7 +806,9 @@ tasks:
       - pnpm --filter @gu/pipeline test src/classify/constellations.test.ts
     filesHint:
       - packages/pipeline/src/classify/constellations.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-406
+    completedAt: 2026-08-14T13:55:51Z
     riskNotes:
       - "Recorte silencioso seria o pior caminho: o usuario acharia que ve todas as orgs. A contagem total no manifest e o que torna o corte honesto."
 

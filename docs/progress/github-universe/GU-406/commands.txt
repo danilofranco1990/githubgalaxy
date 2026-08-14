@@ -1,0 +1,37 @@
+# GU-406 — comandos de verificacao
+# Stack local: PGPORT=5434, CLICKHOUSE_URL=http://localhost:8123 (compose infra/docker)
+
+# 1) Testes da task (verify do tasks.yaml) — 33/33, incl. integracao real PG+CH (banco universe_test_constellations)
+$ pnpm --filter @gu/pipeline test src/classify/constellations.test.ts
+   Test Files  1 passed (1)
+        Tests  33 passed (33)   [sem env vars: 32 passed | 1 skipped — probes exigem PGPORT/CLICKHOUSE_URL]
+
+# 2) Typecheck em TODOS os pacotes (vitest nao checa tipos)
+$ pnpm -r typecheck
+   packages/schema/universe/pipeline/apps-web: Done (4/4)
+
+# 3) Lint
+$ pnpm lint
+   packages/schema/universe/pipeline/apps-web: Done (4/4)
+
+# 4) Arquivos tocados, isolados (152/152 — inclui coverage.test.ts com a lista de migrations atualizada)
+$ pnpm --filter @gu/pipeline test src/enrich/coverage.test.ts src/classify/nebulas.test.ts src/classify/stars.test.ts src/classify/galaxy.test.ts src/classify/black-holes.test.ts src/classify/opt-out.test.ts
+   Test Files  6 passed (6)
+        Tests  152 passed (152)
+
+# 5) CLI real contra o dev DB — veja outputs/cli-real-run.txt
+$ pnpm pipeline migrate:up      # aplica 013_constellations.sql (2 applied, 11 skipped)
+$ pnpm pipeline classify-constellations --top-n 50
+   classify-constellations ok (1 paginas, 180ms) — 50 constelacoes, cortes todos contados
+
+# 6) Suite cheia: BLOCKED AMBIENTAL (nao regressao)
+$ pnpm -r test -- --maxWorkers=1   (3 tentativas)
+   O postmaster do Postgres do compose CRASHOU no meio do run em todas as 3:
+     LOG: server process (PID ...) exited with exit code 2
+     LOG: database system was interrupted; ... reinitializing
+   Assinatura identica em arquivos NAO tocados por esta task (mv.test.ts, reconcile,
+   sync-orgs, sync-metrics, checkpoint, orchestrator, migrate). Host Windows com
+   3,9 GB livres de 31,9 GB no momento — OOM do VM do Docker mata o backend do PG
+   (flakiness ambiental pre-existente GU-107/109/204/303, hoje agravada).
+   Antes do crash: 434 passed | 47 skipped (suites de integracao abortadas no meio).
+   Prova de nao-regressao por arquivo: itens 1, 4 + migrate.test.ts+checkpoint (15/15).

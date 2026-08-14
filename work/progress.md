@@ -47,6 +47,17 @@ Formato:
 
 ---
 
+## GU-406 — Agregacao de constelacoes (organizacoes) com recorte por relevancia
+**Data:** 2026-08-14 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-406/
+
+- `packages/pipeline/src/classify/constellations.ts` (L4-06): pass 1 por keyset COMPOSTO `(org_id, dev_id)` sobre org_members acumulando SO o ranking (memberCount + totalCommits, ~24B/org), `rankOrgs` puro (commits DESC, membros DESC, orgId ASC — deterministico), recorte top N (default 2000, cut contado), pass 2 SO dos top N (chunks de 500: logins, membros+posicoes+galaxias, repos da org, central via `mv_dev_language_monthly` por chunk), `assembleConstellation` pura (centroide = media dos membros posicionados, galaxia = galaxia do no central, id `con_<org_id>`), substituicao atomica DELETE+INSERT na ordem do ranking, relatorio com todos os cortes. Migration 013, CLI `classify-constellations [--page-size N] [--top-n N]`, export no index. 33 testes novos (puras + SQL shapes sem limiar + fakes + CLI + integracao real PG+CH); **typecheck 4/4, lint 4/4**; arquivos tocados isolados 152/152.
+- **Contrato ja existia**: `ManifestConstellationSchema` em packages/schema (galaxy_id OPCIONAL "melhor omitir do que adivinhar"; central_dev_id obrigatorio 1..4294967295) — esta task so preenche a tabela; writer GU-604 decide o que fazer com NULLs.
+- **No central = membro com mais commits NOS REPOS DA SUA ORG** (repos.owner_dev_id x MV), desempate menor dev_id; NULL honesto quando a MV nao tem commits (dev: 0/50 com central — ADR-20260802, contado). "Owner do org" NAO e resolvivel no GH Archive — aceite #2 fixa a definicao.
+- **CLI real (stack local):** 359 memberships, 50 constelacoes de 359 orgs (248 sem membros, 309 cortadas), 0 central/0 centroide/0 galaxia (MV vazia + L5 nao rodou — NULLs honestos), re-run idempotente, pipeline_runs done rows=50.
+- **⚠️ Blocker ambiental na suite cheia (nao regressao):** 3 tentativas de `pnpm -r test -- --maxWorkers=1` abortaram com CRASH do postmaster do compose (`server process exited with exit code 2` + recovery mode) em arquivos NAO tocados (mv/reconcile/sync-orgs/checkpoint/orchestrator/migrate). Host Windows com 3,9 GB livres de 31,9 GB no momento. Flakiness ambiental pre-existente (GU-107/109/204/303) agravada; nao-regressao provada arquivo-a-arquivo.
+
+---
+
 ## GU-404 — Lista de opt-out aplicada na classificacao
 **Data:** 2026-08-13 · **Agent:** security-reviewer · **Evidencia:** docs/progress/github-universe/GU-404/
 
@@ -66,7 +77,7 @@ Formato:
 | L1 — Ingestao | GU-101 a GU-109 | 9/9 | Dados |
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
-| L4 — Classificacao | GU-401 a GU-406 | 4/6 | Dados |
+| L4 — Classificacao | GU-401 a GU-406 | 5/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
@@ -75,7 +86,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **26/76** (+2 DEFERRED) | |
+| **Total** | | **27/76** (+2 DEFERRED) | |
 
 ## Gates
 
