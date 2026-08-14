@@ -1,0 +1,36 @@
+GU-501 — comandos de verificacao executados (2026-08-14, Windows, stack local)
+
+1) pnpm --filter @gu/pipeline typecheck
+   -> Done (tsc --noEmit)
+
+2) pnpm --filter @gu/schema typecheck
+   -> Done
+
+3) pnpm --filter @gu/schema test
+   -> Test Files 6 passed (6) | Tests 307 passed (307)
+
+4) pnpm --filter @gu/pipeline test src/spatialize/galaxies.test.ts
+   -> (iteracao) 33 passed / 1 failed — falha isolada e corrigida:
+      - teste de distribuicao do hash: FNV-1a cru agrupava (33 colisoes em 471
+        pontos, grid 1000x1000) -> finalizer murmur-style em galaxyHash64
+        (chi2 167.4/231.1 -> 116.9/111.0; zero colisoes)
+      - teste de resolucao de colisoes passou a forcar 3 galaxias no MESMO
+        ponto (o hash corrigido espalhou os ids que antes colidiam)
+   -> FINAL: Test Files 1 passed (1) | Tests 33 passed (33)
+      (Parte 5 integracao rodou contra Postgres real — banco
+       universe_test_galaxies, migrations 001..014 aplicadas)
+
+5) pnpm -r typecheck
+   -> 5/5 pacotes: config, schema, pipeline, universe, apps/web — Done
+
+6) pnpm -r test
+   -> schema: 307 passed (6 files)
+   -> pipeline: 523 passed | 1 skipped (28 files)
+      (1 falha corrigida: coverage.test.ts hardcodava a lista de migrations
+       sem a 014_galaxies.sql — atualizada para 14)
+   -> exit 0
+
+7) pnpm lint
+   -> 5/5 pacotes, 0 problemas
+
+Total: 830 testes passados (schema 307 + pipeline 523), 1 skipped.

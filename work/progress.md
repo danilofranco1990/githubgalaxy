@@ -58,6 +58,16 @@ Formato:
 
 ---
 
+## GU-501 — Posicionamento fixo das galaxias em espiral logaritmica
+**Data:** 2026-08-14 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-501/
+
+- `packages/pipeline/src/spatialize/galaxies.ts` (L5-01): layout fixo das galaxias por `devs.galaxy_id` (count + sum commits; NULL contado em `devsWithoutGalaxy`, nunca unknown fabricado) em espiral logaritmica (theta = angle*2pi*2.5, r = 2000*6^frac, z = (frac-0.5)*120), raio `100 + 0.25*sqrt(dev_count)`, unknown no anel periferico `R_MAX*1.15`, zona mista na ORIGEM com R_MIN dinamico (`max(2000, (r_max+r_mixed)*1.2)`), `resolveGalaxyOverlaps` determinístico (empurrao radial so no raio, margem 120, teto 64 iteracoes, erro em nao-convergencia). Migration 014, CLI `spatialize-galaxies`, DELETE+INSERT atomico por chunk de 1000, stage/target em pipeline_runs. Follow-up do schema resolvido: `Galaxy.name` virou `string` (era GalaxyLanguage, divergia do ADR de ~200 galaxias). **33 testes novos**; suite completa schema 307 + pipeline 523 (1 skipped), typecheck 5/5, lint limpo; integracao rodou contra PG real.
+- **FNV-1a cru NAO uniforme para strings curtas com prefixos comuns** — medido: chi2 8736 em 'Lang N', 167/231 em ~470 nomes de linguagem vs critico 123; metade alta/baixa de UM hash de 64 bits correlaciona (celula joint (7,0)=25 vs ~4.7). Fix: `galaxyHash64` = fnv1a64 (fonte unica, GU-304) + finalizer murmur-style — chi2 ~114, ZERO colisoes; teste de distribuicao vira regressao do finalizer.
+- **Registro de run reusa as constantes do GU-401** (INSERT_RUN_RUNNING/DONE_SQL de stars.ts). Limiares de geometria SO no TS (D9); nenhuma constante no SQL; migration sem CHECK/GIST (indice espacial e decisao do GU-503).
+- **Nao-objetivo:** posicionar DEVES dentro das galaxias e GU-502/503 — esta task entrega so o esqueleto espacial.
+
+---
+
 ## GU-404 — Lista de opt-out aplicada na classificacao
 **Data:** 2026-08-13 · **Agent:** security-reviewer · **Evidencia:** docs/progress/github-universe/GU-404/
 
@@ -90,7 +100,7 @@ Formato:
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 6/6 | Dados |
-| L5 — Espacializacao | GU-501 a GU-504 | 0/4 | Dados |
+| L5 — Espacializacao | GU-501 a GU-504 | 1/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
 | L8 — Motor 3D | GU-801 a GU-810 | 0/10 | Universo |
@@ -98,7 +108,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **28/76** (+2 DEFERRED) | |
+| **Total** | | **29/76** (+2 DEFERRED) | |
 
 ## Gates
 

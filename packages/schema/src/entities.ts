@@ -11,7 +11,7 @@
  * e o formato que sai direto de um `Float32Array` sem alocar objeto por estrela.
  */
 
-import type { BrightnessClass, ColorClass, GalaxyLanguage } from './constants.js';
+import type { BrightnessClass, ColorClass } from './constants.js';
 
 /** Posicao no espaco do universo: unidades arbitrarias, mesmo eixo do bbox do tile. */
 export type Vec3 = readonly [x: number, y: number, z: number];
@@ -90,9 +90,12 @@ export interface Star {
 }
 
 /**
- * Uma galaxia: agrupa devs por linguagem/stack dominante (SDD Secao 2). `name` e chave de
- * `GALAXY_COLORS`, entao toda galaxia tem cor definida numa unica fonte de verdade
- * (`constants.ts`) — nunca um hex solto aqui.
+ * Uma galaxia: agrupa devs por linguagem/stack dominante (SDD Secao 2). `name`
+ * e a linguagem Linguist bruta (ou os sentinelas `unknown`/`mixed`) — o ADR de
+ * tiles diz ~200 galaxias, entao `name` e string livre, NAO as 12 chaves de
+ * `GALAXY_COLORS`. A cor e resolvida no writer do manifest (GU-604) a partir
+ * do id; este tipo mantem `color` como string (nunca um hex solto em outro
+ * lugar — ver `constants.ts`).
  *
  * Compativel com a entrada `galaxies[]` do manifest (ADR-20260728-tiles-binarios-octree);
  * `GU-005` valida o JSON do manifest com Zod, este tipo e o modelo de dominio equivalente.
@@ -100,8 +103,8 @@ export interface Star {
 export interface Galaxy {
   readonly id: string;
 
-  /** Nome de linguagem Linguist, ou o sentinela `unknown` — nunca um hex ou label livre. */
-  readonly name: GalaxyLanguage;
+  /** Nome de linguagem Linguist, ou os sentinelas `unknown`/`mixed`. */
+  readonly name: string;
 
   readonly color: string;
 

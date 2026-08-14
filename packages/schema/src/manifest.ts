@@ -35,13 +35,13 @@
  * constante de versao neste arquivo — duas constantes de versao divergem em silencio, e a
  * que ninguem olha e a que fica errada (mesma logica da regra inviolavel #2).
  *
- * ## Divergencia conhecida com `entities.ts` (NAO corrigida aqui)
+ * ## Divergencia conhecida com `entities.ts` (RESOLVIDA em GU-501)
  *
- * `Galaxy.name` (`entities.ts`, GU-002) e tipado como `GalaxyLanguage`, isto e, uma das 12
- * chaves de `GALAXY_COLORS`. O ADR-tiles diz que o manifest tem **~200 galaxias**, e
+ * `Galaxy.name` (`entities.ts`, GU-002) era tipado como `GalaxyLanguage`, isto e, uma das
+ * 12 chaves de `GALAXY_COLORS`. O ADR-tiles diz que o manifest tem **~200 galaxias**, e
  * GU-405 assume "200 galaxias x 20 topics". Os dois nao podem estar certos ao mesmo tempo.
- * Aqui vale o ADR: `galaxies[].name` e validado como string nao-vazia. `entities.ts` NAO foi
- * alterado — e deliverable de GU-002, fora do escopo desta task. Registrado como follow-up.
+ * Aqui vale o ADR: `galaxies[].name` e validado como string nao-vazia. GU-501 (spatialize
+ * de galaxias) alinhou `entities.ts` com o ADR: `Galaxy.name` agora e `string`.
  *
  * ## Regra inviolavel #6 codificada no schema
  *
@@ -220,7 +220,8 @@ export const ManifestMetaSchema = z.object({
 /**
  * Uma galaxia (~200 entradas, cabem no manifest — estrelas nao).
  *
- * `name` e string nao-vazia, NAO `GalaxyLanguage`: ver "Divergencia conhecida" no cabecalho.
+ * `name` e string nao-vazia, NAO `GalaxyLanguage`: ver "Divergencia conhecida" no cabecalho
+ * (resolvida em GU-501 — `entities.ts` foi alinhado com o ADR).
  */
 export const ManifestGalaxySchema = z.object({
   id: IdSchema,

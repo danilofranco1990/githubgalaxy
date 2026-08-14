@@ -99,7 +99,7 @@ describe('Galaxy — todos os campos', () => {
     expect(galaxy.stats.totalCommits).toBe(50_000);
   });
 
-  it('name aceita o sentinela GalaxyLanguage "unknown"', () => {
+  it('name aceita o sentinela "unknown" (string livre — ~200 galaxias, resolvido em GU-501)', () => {
     const g: Galaxy = { ...galaxy, name: 'unknown' };
     expect(g.name).toBe('unknown');
   });

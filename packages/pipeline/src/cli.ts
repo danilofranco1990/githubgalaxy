@@ -86,6 +86,12 @@ import {
   formatConstellationReport,
 } from './classify/constellations.js';
 import { applyOptOut, formatOptOutReport } from './classify/opt-out.js';
+import {
+  GALAXY_OVERLAP_MARGIN,
+  GALAXY_RADIUS_SCALE,
+  formatGalaxiesReport,
+  spatializeGalaxies,
+} from './spatialize/galaxies.js';
 import { syncMetrics } from './aggregate/sync-metrics.js';
 import { syncOrgs } from './aggregate/sync-orgs.js';
 import { syncRepos } from './aggregate/sync-repos.js';
@@ -387,10 +393,16 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'spatialize-galaxies') {
+    await runSpatializeGalaxies(argv.slice(1), {
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -1276,6 +1288,117 @@ export async function runApplyOptOut(argv: readonly string[], deps: RunApplyOptO
       return;
     }
     out(formatOptOutReport(result));
+  } finally {
+    await pool.end();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-501: spatialize-galaxies (posicionamento das galaxias — L5-01)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dependencias injetaveis do CLI: `pool` fake nos testes do caminho inteiro;
+ * `setExitCode` captura o exit code sem tocar `process.exitCode` (mesmo
+ * contrato dos demais runs).
+ */
+export interface RunSpatializeGalaxiesDeps {
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/** Args parseados do spatialize-galaxies. */
+export interface ParsedSpatializeGalaxiesArgs {
+  /** Escala do raio (default GALAXY_RADIUS_SCALE). */
+  radiusScale: number;
+  /** Margem da resolucao de colisoes (default GALAXY_OVERLAP_MARGIN). */
+  margin: number;
+}
+
+/**
+ * Parse puro do spatialize-galaxies: --radius-scale (decimal > 0) e --margin
+ * (decimal >= 0), defaults do modulo. Desconhecido/invalido -> RangeError
+ * (exit 1 no main). A geometria em si nunca vaza para SQL (regra inviolavel
+ * #2) — as flags apenas sobrescrevem os defaults do TS.
+ */
+export function parseSpatializeGalaxiesArgs(argv: readonly string[]): ParsedSpatializeGalaxiesArgs {
+  const args: ParsedSpatializeGalaxiesArgs = {
+    radiusScale: GALAXY_RADIUS_SCALE,
+    margin: GALAXY_OVERLAP_MARGIN,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--radius-scale': {
+        args.radiusScale = parsePositiveNumber('--radius-scale', value);
+        i += 1;
+        break;
+      }
+      case '--margin': {
+        args.margin = parsePositiveNumber('--margin', value, { allowZero: true });
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+function parsePositiveNumber(
+  flag: string,
+  value: string | undefined,
+  options: { allowZero?: boolean } = {},
+): number {
+  if (value === undefined) {
+    throw new RangeError(`${flag} exige um valor numerico`);
+  }
+  const parsed = Number(value);
+  const minimum = options.allowZero === true ? 0 : Number.EPSILON;
+  if (!Number.isFinite(parsed) || parsed < minimum) {
+    throw new RangeError(
+      `${flag} deve ser numerico ${options.allowZero === true ? '>= 0' : '> 0'}, recebido: ${JSON.stringify(value)}`,
+    );
+  }
+  return parsed;
+}
+
+/**
+ * Posicionamento das galaxias (GU-501): um GROUP BY sobre devs.galaxy_id,
+ * layout deterministico em espiral logaritmica (id -> ponto via FNV-1a) e
+ * substituicao atomica em `galaxies` (migration 014). Imprime o relatorio com
+ * TODAS as contagens (regra 6). Idempotente — o re-run nao duplica nem
+ * desloca galaxia nenhuma.
+ */
+export async function runSpatializeGalaxies(
+  argv: readonly string[],
+  deps: RunSpatializeGalaxiesDeps,
+): Promise<void> {
+  const args = parseSpatializeGalaxiesArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[spatialize-galaxies] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { pool } = deps;
+  try {
+    log(`iniciando (radius-scale ${args.radiusScale}, margin ${args.margin})`);
+    let result;
+    try {
+      result = await spatializeGalaxies({
+        pool,
+        radiusScale: args.radiusScale,
+        margin: args.margin,
+        log,
+      });
+    } catch (error) {
+      log(`falha ao posicionar galaxias: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatGalaxiesReport(result));
   } finally {
     await pool.end();
   }

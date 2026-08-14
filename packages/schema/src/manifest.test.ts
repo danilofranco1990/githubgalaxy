@@ -911,8 +911,9 @@ describe('campos degenerados por sub-schema', () => {
   });
 
   it('galaxies[].name aceita qualquer string nao-vazia (~200 galaxias, nao as 12 de GALAXY_COLORS)', () => {
-    // Divergencia registrada: `Galaxy.name` em entities.ts e `GalaxyLanguage` (12 chaves),
-    // mas o ADR diz ~200 galaxias. Aqui vale o ADR. entities.ts NAO foi alterado (GU-002).
+    // Divergencia registrada no cabecalho do modulo: `Galaxy.name` em entities.ts era
+    // `GalaxyLanguage` (12 chaves), mas o ADR diz ~200 galaxias. GU-501 (spatialize de
+    // galaxias) alinhou `entities.ts` com o ADR — `name` e string livre nos dois lugares.
     const galaxies = validGalaxies();
     const first = galaxies[0] as Record<string, unknown>;
     const manifest = expectOk(

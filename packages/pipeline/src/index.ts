@@ -25,3 +25,4 @@ export * from './classify/black-holes.js';
 export * from './classify/nebulas.js';
 export * from './classify/constellations.js';
 export * from './classify/opt-out.js';
+export * from './spatialize/galaxies.js';
