@@ -11,6 +11,8 @@
 //   pnpm pipeline classify-stars [--page-size N]
 //   pnpm pipeline classify-galaxies [--page-size N]
 //   pnpm pipeline classify-black-holes [--page-size N]
+//   pnpm pipeline classify-nebulas [--page-size N] [--top-n N] [--min-repos N]
+//                                   [--blocklist a,b,c]
 //   pnpm pipeline apply-opt-out
 //
 // Decisoes:
@@ -68,6 +70,14 @@ import {
   classifyBlackHoles,
   formatBlackHoleReport,
 } from './classify/black-holes.js';
+import {
+  CLASSIFY_NEBULAS_PAGE_SIZE,
+  NEBULA_BLOCKLIST_DEFAULT,
+  NEBULA_MIN_REPOS_DEFAULT,
+  NEBULA_TOP_N_DEFAULT,
+  classifyNebulas,
+  formatNebulaReport,
+} from './classify/nebulas.js';
 import { applyOptOut, formatOptOutReport } from './classify/opt-out.js';
 import { syncMetrics } from './aggregate/sync-metrics.js';
 import { syncOrgs } from './aggregate/sync-orgs.js';
@@ -350,6 +360,13 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'classify-nebulas') {
+    await runClassifyNebulas(argv.slice(1), {
+      clickhouse: createClient(clickhouseConfigFromEnv()),
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
   if (subcommand === 'apply-opt-out') {
     await runApplyOptOut(argv.slice(1), {
       pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
@@ -359,7 +376,7 @@ async function runCli(argv: readonly string[]): Promise<void> {
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'apply-opt-out')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'apply-opt-out')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -990,6 +1007,120 @@ export async function runClassifyBlackHoles(
       return;
     }
     out(formatBlackHoleReport(result));
+  } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-405: classify-nebulas (derivacao de nebulosas — L4-05)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dependencias injetaveis do CLI: `clickhouse`/`pool` fakes nos testes do
+ * caminho inteiro; `setExitCode` captura o exit code sem tocar
+ * `process.exitCode` (mesmo contrato dos demais runs).
+ */
+export interface RunClassifyNebulasDeps {
+  clickhouse: ClickHouseClient;
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/** Args parseados do classify-nebulas. */
+export interface ParsedNebulasArgs {
+  pageSize: number;
+  topN: number;
+  minRepos: number;
+  /** Blocklist do --blocklist (substitui a default). vazio = default. */
+  blocklist: ReadonlySet<string>;
+}
+
+/**
+ * Parse puro do classify-nebulas: page-size (padrao), top-n, min-repos e
+ * blocklist (lista separada por virgula que SUBSTITUI a default do modulo).
+ */
+export function parseNebulasArgs(argv: readonly string[]): ParsedNebulasArgs {
+  const args: ParsedNebulasArgs = {
+    pageSize: CLASSIFY_NEBULAS_PAGE_SIZE,
+    topN: NEBULA_TOP_N_DEFAULT,
+    minRepos: NEBULA_MIN_REPOS_DEFAULT,
+    blocklist: new Set(NEBULA_BLOCKLIST_DEFAULT),
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--page-size': {
+        args.pageSize = parsePositiveInt('--page-size', value);
+        i += 1;
+        break;
+      }
+      case '--top-n': {
+        args.topN = parsePositiveInt('--top-n', value);
+        i += 1;
+        break;
+      }
+      case '--min-repos': {
+        args.minRepos = parsePositiveInt('--min-repos', value);
+        i += 1;
+        break;
+      }
+      case '--blocklist': {
+        if (typeof value !== 'string' || value.trim() === '') {
+          throw new RangeError('--blocklist exige uma lista separada por virgula');
+        }
+        args.blocklist = new Set(value.split(',').map((item) => item.trim()).filter((item) => item !== ''));
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+/**
+ * Derivacao de nebulosas (GU-405): agrupa repos por topic dentro de cada
+ * galaxia, aplica blocklist/massa minima/top-N, calcula centroide/raio/
+ * densidade e persiste em `nebulas` (migration 012). Imprime o relatorio com
+ * TODAS as contagens de corte (regra 6). Idempotente (substituicao atomica).
+ */
+export async function runClassifyNebulas(
+  argv: readonly string[],
+  deps: RunClassifyNebulasDeps,
+): Promise<void> {
+  const args = parseNebulasArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[classify-nebulas] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { clickhouse, pool } = deps;
+  try {
+    log(
+      `iniciando (page-size ${args.pageSize}, top-n ${args.topN}, ` +
+        `min-repos ${args.minRepos}, blocklist ${[...args.blocklist].sort().join(',') || '(default)'})`,
+    );
+    let result;
+    try {
+      result = await classifyNebulas({
+        clickhouse,
+        pool,
+        pageSize: args.pageSize,
+        topN: args.topN,
+        minRepos: args.minRepos,
+        blocklist: args.blocklist,
+        log,
+      });
+    } catch (error) {
+      log(`falha ao classificar nebulosas: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatNebulaReport(result));
   } finally {
     await pool.end();
     clickhouse.close();

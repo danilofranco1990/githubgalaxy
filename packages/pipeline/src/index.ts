@@ -22,4 +22,5 @@ export const PACKAGE_NAME = '@gu/pipeline';
 export * from './classify/stars.js';
 export * from './classify/galaxy.js';
 export * from './classify/black-holes.js';
+export * from './classify/nebulas.js';
 export * from './classify/opt-out.js';
