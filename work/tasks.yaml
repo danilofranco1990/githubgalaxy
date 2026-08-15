@@ -853,7 +853,9 @@ tasks:
       - pnpm --filter @gu/pipeline bench src/spatialize/barnes-hut.bench.ts
     filesHint:
       - packages/pipeline/src/spatialize/barnes-hut.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-502
+    completedAt: "2026-08-15T14:35:00-03:00"
     riskNotes:
       - "R-07: repulsao par a par a 30M estrelas sao 4.5e14 operacoes por iteracao. Nao existe versao 'otimizar depois' — nasce Barnes-Hut ou nao termina."
 

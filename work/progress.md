@@ -14,6 +14,15 @@ Formato:
 
 ---
 
+## GU-502 — Quadtree Barnes-Hut para repulsao mutua em O(n log n)
+**Data:** 2026-08-15 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-502/
+
+- `packages/pipeline/src/spatialize/barnes-hut.ts` (L5-02, risco R-07): `computeRepulsion` O(n log n) via quadtree SoA (Float32Array in/out, ordem em Int32Array por particao in-place, centroides Float64), theta/k/bucketSize/minDist configuraveis (default 0.5/1/64/relativo 1e-6*rootSide), profundidade max 40, massa zero inerte, determinismo bit-a-bit, validacao na fronteira que LANCA. 24 testes + bench vitest. Suite pipeline 513/548 (35 skipped), typecheck 5/5, lint limpo.
+- **Implementacao chegou de HEAD (d9efea9) com aceite #3 REPROVADO e lint quebrado** — o commit dizia "evidencia GU-502" mas nao existia diretorio/status/entrada. O bench media **~107s/iteracao** (1M estrelas, theta=0.5) vs 60s do aceite. Instrumentacao (contadores no/folha/par) achou a causa: a folha nunca passava pelo MAC — a travessia par-a-parava ~47 folhas (~3000 pares/estrela). Fix: MAC vale tambem para a folha (massa pontual no centroide, padrao BH; theta=0 continua exato por construcao) -> pares/estrela 1165->299, bench **46.8s mean (45.2..48.9)**, aceite #3 ATENDE. 7 prefer-const herdados corrigidos (incl. `let o0`).
+- Flake pre-existente confirmado (loader.test.ts timeout ClickHouse sob carga paralela; passa isolado 9/9 em 2 runs). Nao-regressao provada arquivo-a-arquivo.
+
+---
+
 ## GU-401 — Classificacao em massa de cor e brilho
 **Data:** 2026-08-13 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-401/
 
@@ -100,7 +109,7 @@ Formato:
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 6/6 | Dados |
-| L5 — Espacializacao | GU-501 a GU-504 | 1/4 | Dados |
+| L5 — Espacializacao | GU-501 a GU-504 | 2/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
 | L8 — Motor 3D | GU-801 a GU-810 | 0/10 | Universo |
@@ -108,7 +117,7 @@ Formato:
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **29/76** (+2 DEFERRED) | |
+| **Total** | | **30/76** (+2 DEFERRED) | |
 
 ## Gates
 
