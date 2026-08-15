@@ -92,6 +92,16 @@ import {
   formatGalaxiesReport,
   spatializeGalaxies,
 } from './spatialize/galaxies.js';
+import {
+  SPATIALIZE_STARS_PAGE_SIZE,
+  formatStarsReport,
+  spatializeStars,
+} from './spatialize/forces.js';
+import {
+  forceConfigFromEnv,
+  resolveForceConfig,
+  type ForceConfigPatch,
+} from './spatialize/config.js';
 import { syncMetrics } from './aggregate/sync-metrics.js';
 import { syncOrgs } from './aggregate/sync-orgs.js';
 import { syncRepos } from './aggregate/sync-repos.js';
@@ -399,10 +409,16 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'spatialize-stars') {
+    await runSpatializeStars(argv.slice(1), {
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies' | 'spatialize-stars')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -1399,6 +1415,142 @@ export async function runSpatializeGalaxies(
       return;
     }
     out(formatGalaxiesReport(result));
+  } finally {
+    await pool.end();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-503: spatialize-stars (simulacao de forcas das estrelas — L5-03)
+// ---------------------------------------------------------------------------
+
+/** Dependencias injetaveis do CLI (mesmo contrato do spatialize-galaxies). */
+export interface RunSpatializeStarsDeps {
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/** Args parseados do spatialize-stars. */
+export interface ParsedSpatializeStarsArgs {
+  /** Patch das constantes de forca (defaults de config.ts; valido e lança se invalido). */
+  patch: ForceConfigPatch;
+  /** Tamanho da pagina do keyset por galaxia (default SPATIALIZE_STARS_PAGE_SIZE). */
+  pageSize: number;
+}
+
+/**
+ * Parse puro do spatialize-stars: --seed, --k1..--k5, --max-iterations,
+ * --convergence-frac e --page-size, com defaults de config.ts. A faixa fina
+ * de cada constante e validada por resolveForceConfig (o parse so garante
+ * numero/forma) — calibracao corrompida lança na fronteira, nunca entra em
+ * silencio no build (aceite #3).
+ */
+export function parseSpatializeStarsArgs(argv: readonly string[]): ParsedSpatializeStarsArgs {
+  const patch: ForceConfigPatch = {};
+  let pageSize = SPATIALIZE_STARS_PAGE_SIZE;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--k1':
+      case '--k2':
+      case '--k3':
+      case '--k4':
+      case '--k5': {
+        const key = arg.slice(2) as 'k1' | 'k2' | 'k3' | 'k4' | 'k5';
+        patch[key] = parsePositiveNumber(arg, value, { allowZero: true });
+        i += 1;
+        break;
+      }
+      case '--seed': {
+        patch.seed = parseU32(arg, value);
+        i += 1;
+        break;
+      }
+      case '--max-iterations': {
+        patch.maxIterations = parsePositiveInteger(arg, value);
+        i += 1;
+        break;
+      }
+      case '--convergence-frac': {
+        patch.convergenceFrac = parsePositiveNumber(arg, value);
+        i += 1;
+        break;
+      }
+      case '--page-size': {
+        pageSize = parsePositiveInteger(arg, value);
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return { patch, pageSize };
+}
+
+function parsePositiveInteger(flag: string, value: string | undefined): number {
+  if (value === undefined) {
+    throw new RangeError(`${flag} exige um valor inteiro`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new RangeError(`${flag} deve ser inteiro >= 1, recebido: ${JSON.stringify(value)}`);
+  }
+  return parsed;
+}
+
+function parseU32(flag: string, value: string | undefined): number {
+  if (value === undefined) {
+    throw new RangeError(`${flag} exige um valor inteiro`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 0xffff_ffff) {
+    throw new RangeError(
+      `${flag} deve ser inteiro em 0..4294967295, recebido: ${JSON.stringify(value)}`,
+    );
+  }
+  return parsed;
+}
+
+/**
+ * Simulacao de forcas das estrelas (GU-503): uma galaxia por vez (nada em
+ * memoria — a maior tem ~7M devs), angulo dourado + Perlin + Barnes-Hut do
+ * GU-502, persistencia em devs.pos_* por chunks. Precedencia de config:
+ * CLI > env (GU_FORCE_*) > defaults de config.ts (aceite #3). Imprime o
+ * relatorio com TODAS as contagens (regra 6). Idempotente por sobrescrita.
+ */
+export async function runSpatializeStars(
+  argv: readonly string[],
+  deps: RunSpatializeStarsDeps,
+): Promise<void> {
+  const args = parseSpatializeStarsArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[spatialize-stars] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { pool } = deps;
+  try {
+    const config = resolveForceConfig({ ...forceConfigFromEnv(), ...args.patch });
+    log(
+      `iniciando (seed ${config.seed}, k1..k5 ${config.k1}/${config.k2}/${config.k3}/${config.k4}/${config.k5}, ` +
+        `max-iterations ${config.maxIterations}, convergence-frac ${config.convergenceFrac}, page-size ${args.pageSize})`,
+    );
+    let result;
+    try {
+      result = await spatializeStars({
+        pool,
+        config,
+        pageSize: args.pageSize,
+        log,
+      });
+    } catch (error) {
+      log(`falha ao posicionar estrelas: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatStarsReport(result));
   } finally {
     await pool.end();
   }

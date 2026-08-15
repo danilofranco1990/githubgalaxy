@@ -26,3 +26,5 @@ export * from './classify/nebulas.js';
 export * from './classify/constellations.js';
 export * from './classify/opt-out.js';
 export * from './spatialize/galaxies.js';
+export * from './spatialize/config.js';
+export * from './spatialize/forces.js';
