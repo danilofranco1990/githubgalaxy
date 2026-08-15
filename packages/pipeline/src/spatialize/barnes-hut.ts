@@ -42,7 +42,10 @@
 //     folha o calculo e par a par entre os membros do bucket (bounded: <= 64,
 //     constante pequena). bucketSize = 1 da a arvore classica. A corretude NAO
 //     depende do bucket: o teste prova theta=0 x par-a-par e a consistencia
-//     entre bucketSize 1 e 64.
+//     entre bucketSize 1 e 64. A folha LONGE o suficiente (s/d < theta) tambem
+//     vira massa pontual — medido no bench: sem isso a repulsao desce na
+//     vizinhanca de ~47 folhas (~3000 pares por estrela) em vez de ~12; com o
+//     MAC na folha, 1M estrelas cai de ~107s para < 60s (aceite #3).
 //
 //  6. LIMITE DE PROFUNDIDADE: profundidade maxima 40 (celula ~1e-12 do
 //     rootSide) — guarda contra divisao infinita com estrelas coincidentes:
@@ -254,7 +257,7 @@ export function computeRepulsion(
     nodeDepth[node] = depth;
     for (let c = 0; c < 4; c++) child[base * 4 + c] = -1;
 
-    let o0 = start;
+    const o0 = start;
     const o1 = start + c0;
     const o2 = start + c0 + c1;
     const o3 = start + c0 + c1 + c2;
@@ -330,15 +333,36 @@ export function computeRepulsion(
       const node = stack[--top]!;
       if (node < 0) continue;
       if (nodeChildBase[node] === -1) {
-        // folha: par a par entre os membros do bucket (bounded por bucketSize)
+        // folha: o MAC vale TAMBEM aqui (decisao 9) — a folha longe o
+        // suficiente vira massa pontual no centroide; senao, par a par entre
+        // os membros do bucket (bounded por bucketSize). theta=0 nunca
+        // aproxima: `cellSide / d < 0` e sempre falso -> par a par exato.
+        const M = nodeMass[node]!;
+        if (M > 0) {
+          const cx = nodeSx[node]! / M;
+          const cy = nodeSy[node]! / M;
+          const dx = xi - cx;
+          const dy = yi - cy;
+          let d2 = dx * dx + dy * dy;
+          if (d2 < minDist2) d2 = minDist2;
+          const d = Math.sqrt(d2);
+          const cellSide = rootSide * 2 ** -nodeDepth[node]!;
+          if (cellSide / d < theta) {
+            const f = (k * mi * M) / d2;
+            fx += (f * dx) / d;
+            fy += (f * dy) / d;
+            continue;
+          }
+        }
+        // folha proxima (inclui a propria): par a par entre os membros
         const end = nodeStart[node]! + nodeCountArr[node]!;
         for (let idx = nodeStart[node]!; idx < end; idx++) {
           const j = order[idx]!;
           if (j === i) continue;
           const xj = positions[2 * j]!;
           const yj = positions[2 * j + 1]!;
-          let dx = xi - xj;
-          let dy = yi - yj;
+          const dx = xi - xj;
+          const dy = yi - yj;
           let d2 = dx * dx + dy * dy;
           if (d2 < minDist2) d2 = minDist2;
           const d = Math.sqrt(d2);
@@ -351,8 +375,8 @@ export function computeRepulsion(
         if (M <= 0) continue; // nada a espalhar
         const cx = nodeSx[node]! / M;
         const cy = nodeSy[node]! / M;
-        let dx = xi - cx;
-        let dy = yi - cy;
+        const dx = xi - cx;
+        const dy = yi - cy;
         let d2 = dx * dx + dy * dy;
         if (d2 < minDist2) d2 = minDist2;
         const d = Math.sqrt(d2);
