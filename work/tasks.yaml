@@ -876,9 +876,12 @@ tasks:
     filesHint:
       - packages/pipeline/src/spatialize/forces.ts
       - packages/pipeline/src/spatialize/config.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-503
+    completedAt: "2026-08-15T15:20:00-03:00"
     riskNotes:
       - "Instabilidade entre builds faz o universo inteiro se reorganizar todo dia — o usuario perde as referencias espaciais que construiu"
+      - "MEDIDO nesta execucao: forceRef=10 (default original) derrubava o aceite #6 em ~10x (19.6% do raio; limite 2%); calibrado para forceRef=300 -> 0.34% do raio. Ver GU-503/summary.md, secao calibracao."
 
   - id: GU-504
     agent: data-engineer

@@ -14,6 +14,16 @@ Formato:
 
 ---
 
+## GU-503 — Simulacao de forcas com angulo dourado e ruido Perlin
+**Data:** 2026-08-15 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-503/
+
+- `packages/pipeline/src/spatialize/forces.ts` + `config.ts` (L5-03): `simulateGalaxyForces` pura e deterministica (5 forcas do SDD Secao 5: atracao k1*sqrt(commits), repulsao Barnes-Hut k2, constelacional k3, deriva poliglota k4 clampada a 15%, Perlin k5; angulo dourado por RANK de dev_id, raio por rank de commits) + fluxo `spatializeStars` (keyset por galaxia, memberships com regra 6, UPDATE unnest chunked 50k) + CLI `spatialize-stars` com precedencia CLI > env `GU_FORCE_*` > defaults (todos os limiares so em config.ts — regra #2). 57 testes incl. integracao real PG (posicoes batem com o puro, idempotencia).
+- **Aceite #6 (estabilidade entre builds) chegou MEDIDO em 19.6% do raio** (limite 2%) e debug empirico provou causa raiz: `forceRef=10` saturava o passo sigmoide (|F| ~300-400 tipico, picos ~14000) -> random walk deterministico congelando em orbitas caoticas; convergencia mais funda PIORAVA (52.6%). Fix: `forceRef=300` (escala da forca), passo proporcional a forca, convergencia ao minimo do potencial -> **0.34% do raio**.
+- Outros bugs reais: rank de commits invertido (mais ativos na borda), `ForceConfigPatch` ilegal (`Partial` preserva readonly — mapeamento `-readonly` explicito), `envKeyFor` gerava `MAXITERATIONS` (env ignorado em silencio), probe de terminacao desnecessario no keyset.
+- Suite pipeline **604 passed | 1 skipped** (30 arquivos); `pnpm -r test` e `pnpm -r typecheck` verdes. 57P01 intermitente em testes PG paralelos: provado pre-existente (ocorre sem o forces.test.ts, `--exclude`) e verde em reruns.
+
+---
+
 ## GU-502 — Quadtree Barnes-Hut para repulsao mutua em O(n log n)
 **Data:** 2026-08-15 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-502/
 
