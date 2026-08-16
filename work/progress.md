@@ -1063,3 +1063,12 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
   metades das celulas (nunca separam), duplicatas no coletor de regiao do teste de amostra.
 - **Suite:** pipeline **610 passed | 36 skipped**; schema **318 passed**; `pnpm -r typecheck` 5/5;
   lint limpo.
+
+## GU-602 — Teste de round-trip do codec binario com fuzzing
+**Data:** 2026-08-16 · **Agent:** test-engineer · **Evidencia:** docs/progress/github-universe/GU-602/
+
+- Fuzzing property-based em `packages/schema/src/tile-codec.test.ts`: `randomTile(seed)` com mulberry32 local (sem dependencia externa), N sorteado de [0,1,2,7,258,1024,4096,8192x3], floats em quartos de unidade (exatos em f32) + especiais (-0, 0, ±4096, -512); `decodeTile(encodeTile(t)) === t` campo a campo em 150 tiles aleatorios + 6 tiles N=8192, tamanho `40+36N` por caso, e cross-check por leitura DIRETA do DataView com offsets literais do ADR (pega erro simetrico que round-trip sozinho nao ve — R-05).
+- **Decisao de NaN (registrada em aberto pelo GU-004):** `encodeTile` agora rejeita float nao finito (position/radius/bbox) com `TileEncodeError NOT_FINITE`, validando ANTES de gravar byte nenhum. Dois gates: octree (GU-601, `STAR_NOT_FINITE`) na fronteira de dados + codec no formato. Sem bump de `TILE_SCHEMA_VERSION` (comportamento, nao layout). Teste antigo que asserava a travessia de NaN foi substituido.
+- **Perf:** 1a versao usava 11 matchers/estrela — ~118s e timeout de 5000ms do vitest. Otimizado para 1 matcher por estrela (`toEqual` de objeto compacto): arquivo inteiro em ~9s, timeouts explicitos de 60s nos testes de fuzzing.
+- Aceite #6 (CI em todo commit que toque `packages/schema`) ja coberto pelo workflow do GU-008 (`.github/workflows/ci.yml`, `--filter ...[$base]`).
+- **Suite:** schema **327 passed** (era 318); pipeline **610 passed | 36 skipped**; `pnpm -r typecheck` 5/5; lint limpo.

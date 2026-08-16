@@ -1,0 +1,31 @@
+# GU-602 — comandos executados
+
+## Verificacao (criterios de aceite)
+
+pnpm --filter @gu/schema test src/tile-codec.test.ts
+#  Test Files  1 passed (1)
+#       Tests  74 passed (74)
+#    Duration  9.19s
+
+pnpm --filter @gu/schema test
+#      Tests  327 passed (327)
+
+pnpm -r test
+# packages/schema: 327 passed
+# packages/pipeline: 610 passed | 36 skipped
+
+pnpm -r typecheck
+# 5/5 pacotes: Done (tsc --noEmit)
+
+pnpm lint
+# packages/* lint: Done
+
+## Aceite 6 — CI (GU-008, .github/workflows/ci.yml)
+
+# O workflow roda `pnpm --filter @gu/schema...[$base] test` em push/PR; tocar
+# packages/schema seleciona @gu/schema automaticamente. Nenhuma mudanca necessaria.
+
+## Investigacao de custo (documentada no summary.md)
+
+# 1a versao do fuzzing: 11 matchers/estrela -> 118s e timeout de 5000ms (vitest default).
+# Otimizado para 1 matcher/estrela (toEqual de objeto compacto) -> 9.19s total do arquivo.

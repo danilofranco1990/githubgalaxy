@@ -166,7 +166,10 @@ export class TileDecodeError extends Error {
 }
 
 /** Causa estruturada de uma falha de encode. */
-export type TileEncodeErrorCode = 'UNKNOWN_COLOR_CLASS' | 'UNKNOWN_BRIGHTNESS_CLASS';
+export type TileEncodeErrorCode =
+  | 'UNKNOWN_COLOR_CLASS'
+  | 'UNKNOWN_BRIGHTNESS_CLASS'
+  | 'NOT_FINITE';
 
 /**
  * Erro nomeado de encode. Existe por um motivo especifico: um nome de classe desconhecido
@@ -182,6 +185,17 @@ export class TileEncodeError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/**
+ * Lanca `TileEncodeError` para todo float nao finito. Nomear o campo na mensagem para que
+ * o erro aponte a estrela e o eixo — um `NaN` silencioso vira uma estrela invisivel ou uma
+ * bbox de culling corrompida sem rastro nenhum (regra inviolavel #6 do CLAUDE.md).
+ */
+function assertFinite(value: number, what: string): void {
+  if (!Number.isFinite(value)) {
+    throw new TileEncodeError('NOT_FINITE', `${what} e ${value}, nao finito`);
   }
 }
 
@@ -307,13 +321,35 @@ export interface DecodedTile {
  * `DataView.setUintNN`, que trunca segundo `ToUintNN` do JS (um `galaxyId` de 65536 vira 0).
  * Isso e comportamento MEDIDO e testado, nao contrato — quem produz os valores (o pipeline)
  * e quem tem o contexto para decidir se um id fora de faixa e bug de agregacao ou dado
- * corrompido. O unico caso que o codec rejeita e o nome de classe desconhecido, porque ali
- * a alternativa (`-1` -> `255`) nao e truncamento, e uma classe inexistente.
+ * corrompido. O codec rejeita dois casos, porque ali a alternativa nao e truncamento, e sim
+ * lixo silencioso:
+ *
+ * 1. Nome de classe desconhecido (`-1` -> `255` seria uma classe inexistente).
+ * 2. **Float nao finito** (`NaN`/`Infinity`) em `position`, `radius` ou bbox (GU-602):
+ *    `NaN` grava bytes validos que decodificam como `NaN` — uma estrela que some da tela ou
+ *    uma bbox que corrompe o frustum culling, sem erro nenhum em lugar nenhum. O octree
+ *    (GU-601) ja barra `NaN` na fronteira de dados; este e o segundo gate, no formato.
  */
 export function encodeTile(input: TileInput): ArrayBuffer {
   const starCount = input.stars.length;
   const buffer = new ArrayBuffer(tileByteLength(starCount));
   const view = new DataView(buffer);
+
+  // Validacao ANTES de escrever qualquer byte: um tile com estrela NaN nao devia nem existir.
+  // Indices literais (0/1/2) e nao um laco: `Vec3` e uma tupla de 3, e indexar tupla com
+  // variavel sob `noUncheckedIndexedAccess` devolveria `number | undefined`.
+  assertFinite(input.bboxMin[0], 'bboxMin[0]');
+  assertFinite(input.bboxMin[1], 'bboxMin[1]');
+  assertFinite(input.bboxMin[2], 'bboxMin[2]');
+  assertFinite(input.bboxMax[0], 'bboxMax[0]');
+  assertFinite(input.bboxMax[1], 'bboxMax[1]');
+  assertFinite(input.bboxMax[2], 'bboxMax[2]');
+  for (const [i, star] of input.stars.entries()) {
+    assertFinite(star.position[0], `estrela ${i} (devId ${star.devId}) position[0]`);
+    assertFinite(star.position[1], `estrela ${i} (devId ${star.devId}) position[1]`);
+    assertFinite(star.position[2], `estrela ${i} (devId ${star.devId}) position[2]`);
+    assertFinite(star.radius, `estrela ${i} (devId ${star.devId}) radius`);
+  }
 
   view.setUint32(HEADER_OFFSET.magic, TILE_MAGIC, LITTLE_ENDIAN);
   view.setUint16(HEADER_OFFSET.schemaVersion, TILE_SCHEMA_VERSION, LITTLE_ENDIAN);

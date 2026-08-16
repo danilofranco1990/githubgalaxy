@@ -949,9 +949,13 @@ tasks:
       - pnpm --filter @gu/schema test src/tile-codec.test.ts
     filesHint:
       - packages/schema/src/tile-codec.test.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-602
+    completedAt: 2026-08-16
     riskNotes:
       - "R-05: round-trip sozinho nao pega erro de endianness simetrico — por isso a assercao sobre bytes literais e obrigatoria"
+      - "Decisao GU-602: NaN/Infinity em position/radius/bbox passam a lancar TileEncodeError NOT_FINITE no encode (segundo gate; o primeiro e o octree GU-601 STAR_NOT_FINITE). Comportamento, nao layout: sem bump de TILE_SCHEMA_VERSION"
+      - "Fuzzing em 1 matcher por estrela (toEqual compacto): 11 matchers/estrela custavam ~118s e estouravam o timeout de 5000ms do vitest" 
 
   - id: GU-603
     agent: data-engineer

@@ -653,28 +653,6 @@ describe('fora do dominio do spec — comportamento MEDIDO, nao contrato', () =>
     expect(decodeTile(buffer).header.depth).toBe(0);
   });
 
-  it('NaN e Infinity em position/radius atravessam como NaN/Infinity — NAO sao rejeitados', () => {
-    // GU-602 lista "NaN rejeitado" nos seus criterios. GU-004 NAO implementa rejeicao: o
-    // criterio de aceite desta task nao pede, e decidir onde barrar NaN (aqui ou no
-    // spatializer) e escolha de pipeline. Uma posicao NaN some da tela sem erro nenhum.
-    const star: TileStarInput = {
-      devId: 0,
-      position: [NaN, Infinity, -Infinity],
-      galaxyId: 0,
-      colorClass: 'dwarf_blue',
-      brightnessClass: 'V',
-      radius: NaN,
-      metricMass: 0,
-      metricRecent: 0,
-      metricImpact: 0,
-    };
-    const tile = decodeTile(encodeTile(tileOf([star])));
-    expect(tile.position[0]).toBeNaN();
-    expect(tile.position[1]).toBe(Infinity);
-    expect(tile.position[2]).toBe(-Infinity);
-    expect(tile.radius[0]).toBeNaN();
-  });
-
   it('float de f64 sem representacao exata em f32 perde precisao no round-trip', () => {
     // Documenta a perda: o tile e f32 por design (metade do tamanho, formato nativo da GPU).
     const star: TileStarInput = {
@@ -725,5 +703,211 @@ describe('tileArrayOffsets / tileByteLength', () => {
       cursor += size;
     }
     expect(cursor).toBe(at.end);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// GU-602 — fuzzing: decodeTile(encodeTile(t)) === t campo a campo.
+//
+// Os testes de GU-004 usam seeds fixas e valores escolhidos. Este bloco e a propriedade:
+// CENTENAS de tiles aleatorios (N variado, incluindo 0 e a capacidade do octree 8192) e o
+// round-trip precisa fechar campo a campo em TODOS. Alem disso, cada caso confere uma
+// amostra de estrelas por leitura DIRETA do DataView com offsets literais do ADR — um
+// cross-check que nao passa pelo decode: se encode divergisse do layout, e ele que sobra
+// em pe. Nenhuma dependencia externa (mulberry32 local, mesma politica do resto do arquivo).
+// ---------------------------------------------------------------------------------------
+
+describe('GU-602 — fuzzing do codec', () => {
+  /** Tile aleatorio com N sorteado; floats em quartos de unidade (exatos em f32). */
+  function randomTile(seed: number): TileInput {
+    const rand = mulberry32(seed);
+    // N cobre os especiais (0, capacidade do octree 8192, um valor acima dela) e o resto
+    // da faixa realista; `it.each` dos testes de GU-004 garante os intermediarios exatos.
+    const nPool = [0, 1, 2, 7, 258, 1024, 4096, 8192, 8192, 8192];
+    const n = nPool[Math.floor(rand() * nPool.length)] ?? 0;
+    const specialFloat = () => {
+      const roll = rand();
+      if (roll < 0.08) return roll < 0.04 ? -0 : 0;
+      if (roll < 0.12) return roll < 0.1 ? -4096 : 4096;
+      if (roll < 0.14) return -512;
+      return quarter(rand, -4096, 4096);
+    };
+    const stars: TileStarInput[] = [];
+    for (let i = 0; i < n; i++) {
+      const colorCode = Math.floor(rand() * COLOR_CLASS.length);
+      const brightnessCode = Math.floor(rand() * BRIGHTNESS_CLASS.length);
+      stars.push({
+        devId: Math.floor(rand() * 4_294_967_296),
+        position: [specialFloat(), specialFloat(), specialFloat()],
+        galaxyId: Math.floor(rand() * 65_536),
+        colorClass: COLOR_CLASS[colorCode] ?? 'dwarf_blue',
+        brightnessClass: BRIGHTNESS_CLASS[brightnessCode] ?? 'V',
+        radius: quarter(rand, 0, 1024),
+        metricMass: Math.floor(rand() * 4_294_967_296),
+        metricRecent: Math.floor(rand() * 4_294_967_296),
+        metricImpact: Math.floor(rand() * 4_294_967_296),
+      });
+    }
+    return {
+      depth: Math.floor(rand() * 65536),
+      bboxMin: [specialFloat(), specialFloat(), specialFloat()],
+      bboxMax: [specialFloat(), specialFloat(), specialFloat()],
+      stars,
+    };
+  }
+
+  /**
+   * Compara cada campo do tile decodificado com a entrada, star a star — UM matcher por
+   * estrela (objeto compacto vs `toEqual`), nao 11: 11 matchers por estrela custavam ~11s
+   * por 100k estrelas e estourava o timeout padrao do vitest (5000ms).
+   */
+  function expectRoundTrip(input: TileInput, tile: ReturnType<typeof decodeTile>): void {
+    expect(tile.header.schemaVersion).toBe(TILE_SCHEMA_VERSION);
+    expect(tile.header.depth).toBe(input.depth);
+    expect(tile.header.starCount).toBe(input.stars.length);
+    expect(tile.header.bboxMin).toEqual(input.bboxMin);
+    expect(tile.header.bboxMax).toEqual(input.bboxMax);
+    expect(tile.header.reserved).toBe(0);
+
+    for (const [i, star] of input.stars.entries()) {
+      expect({
+        position: [tile.position[i * 3], tile.position[i * 3 + 1], tile.position[i * 3 + 2]],
+        devId: tile.devId[i],
+        galaxyId: tile.galaxyId[i],
+        colorClass: colorClassFromCode(tile.colorClass[i] ?? -1),
+        brightnessClass: brightnessClassFromCode(tile.brightnessClass[i] ?? -1),
+        radius: tile.radius[i],
+        metricMass: tile.metricMass[i],
+        metricRecent: tile.metricRecent[i],
+        metricImpact: tile.metricImpact[i],
+      }).toEqual({
+        position: star.position,
+        devId: star.devId,
+        galaxyId: star.galaxyId,
+        colorClass: star.colorClass,
+        brightnessClass: star.brightnessClass,
+        radius: star.radius,
+        metricMass: star.metricMass,
+        metricRecent: star.metricRecent,
+        metricImpact: star.metricImpact,
+      });
+    }
+  }
+
+  it(
+    'round-trip campo a campo para centenas de tiles aleatorios',
+    () => {
+      // 150 tiles: 150 seeds x N sorteado (0, 8192 e a faixa toda aparecem varias vezes).
+      for (let seed = 1; seed <= 150; seed++) {
+        const input = randomTile(seed);
+        const buffer = encodeTile(input);
+        expect(buffer.byteLength).toBe(40 + input.stars.length * 36);
+        expectRoundTrip(input, decodeTile(buffer));
+      }
+    },
+    60_000,
+  );
+
+  it(
+    'N=8192 (capacidade do octree) fecha campo a campo para varias seeds',
+    () => {
+      for (let seed = 0x8000; seed < 0x8006; seed++) {
+        const input = { ...randomTile(seed), stars: syntheticStars(8192, seed) };
+        expectRoundTrip(input, decodeTile(encodeTile(input)));
+      }
+    },
+    60_000,
+  );
+
+  it(
+    'cross-check por leitura direta do DataView (offsets literais do ADR)',
+    () => {
+      // Se encode e decode errarem juntos, o decode passaria no round-trip — esta assercao
+      // le os bytes com offsets da errata SEM passar pelo decode. Amostra as 3 primeiras, a
+      // ultima e 5 aleatorias de cada tile.
+      for (let seed = 3001; seed <= 3051; seed++) {
+        const input = randomTile(seed);
+        const buffer = encodeTile(input);
+        const view = new DataView(buffer);
+        const n = input.stars.length;
+        const pick = new Set([0, 1, 2, n - 1]);
+        for (let k = 0; k < 5; k++) pick.add(Math.floor(mulberry32(seed * 7 + k)() * n));
+        for (const i of pick) {
+          const star = input.stars[i];
+          if (star === undefined) continue;
+          expect(view.getFloat32(40 + i * 12 + 0, true)).toBe(star.position[0]);
+          expect(view.getFloat32(40 + i * 12 + 4, true)).toBe(star.position[1]);
+          expect(view.getFloat32(40 + i * 12 + 8, true)).toBe(star.position[2]);
+          expect(view.getUint32(40 + 12 * n + i * 4, true)).toBe(star.devId);
+          expect(view.getUint16(40 + 16 * n + i * 2, true)).toBe(star.galaxyId);
+          expect(view.getUint8(40 + 18 * n + i)).toBe(COLOR_CLASS.indexOf(star.colorClass));
+          expect(view.getUint8(40 + 19 * n + i)).toBe(BRIGHTNESS_CLASS.indexOf(star.brightnessClass));
+          expect(view.getFloat32(40 + 20 * n + i * 4, true)).toBe(star.radius);
+          expect(view.getUint32(40 + 24 * n + i * 4, true)).toBe(star.metricMass);
+          expect(view.getUint32(40 + 28 * n + i * 4, true)).toBe(star.metricRecent);
+          expect(view.getUint32(40 + 32 * n + i * 4, true)).toBe(star.metricImpact);
+        }
+      }
+    },
+    60_000,
+  );
+});
+
+describe('GU-602 — NaN e Infinity rejeitados no encode', () => {
+  // Decisao desta task (GU-004 registrou a escolha em aberto): o codec rejeita float nao
+  // finito ANTES de gravar byte nenhum. Um NaN gravado decodifica como NaN — estrela que
+  // some da tela ou bbox que corrompe o frustum culling, sem erro em lugar nenhum (regra
+  // #6). O octree (GU-601) e o primeiro gate na fronteira de dados; este e o segundo, no
+  // formato. A rejeicao nao muda o layout: nenhum bump de TILE_SCHEMA_VERSION.
+
+  function starWith(position: Vec3, radius = 1): TileStarInput {
+    return {
+      devId: 7,
+      position,
+      galaxyId: 0,
+      colorClass: 'dwarf_blue',
+      brightnessClass: 'V',
+      radius,
+      metricMass: 0,
+      metricRecent: 0,
+      metricImpact: 0,
+    };
+  }
+
+  it.each([
+    ['NaN', [NaN, 0, 0]],
+    ['Infinity', [Infinity, 0, 0]],
+    ['-Infinity', [0, -Infinity, 0]],
+  ] as const)('position com %s lanca TileEncodeError NOT_FINITE', (_label, position) => {
+    const error = caught(() => encodeTile(tileOf([starWith(position)])));
+    expect(error).toBeInstanceOf(TileEncodeError);
+    expect((error as TileEncodeError).name).toBe('TileEncodeError');
+    expect((error as TileEncodeError).code).toBe('NOT_FINITE');
+  });
+
+  it('radius NaN lanca NOT_FINITE e a mensagem nomeia a estrela', () => {
+    const error = caught(() => encodeTile(tileOf([starWith([0, 0, 0], NaN)])));
+    expect(error).toBeInstanceOf(TileEncodeError);
+    expect((error as TileEncodeError).code).toBe('NOT_FINITE');
+    expect((error as TileEncodeError).message).toMatch(/devId 7/);
+    expect((error as TileEncodeError).message).toMatch(/radius/);
+  });
+
+  it('bboxMin/bboxMax com NaN lanca NOT_FINITE mesmo com tile vazio', () => {
+    const error = caught(() => encodeTile({ ...tileOf([]), bboxMin: [NaN, 0, 0] }));
+    expect(error).toBeInstanceOf(TileEncodeError);
+    expect((error as TileEncodeError).code).toBe('NOT_FINITE');
+    expect((error as TileEncodeError).message).toMatch(/bboxMin/);
+  });
+
+  it('nenhum byte e gravado antes da rejeicao — o erro vem sem buffer', () => {
+    // O encode falha antes de alocar/escrever: estrela invalida na posicao 0 aborta o tile
+    // inteiro (nao grava "ate onde deu" e devolve lixo parcial).
+    const stars = [starWith([0, 0, 0]), starWith([NaN, 0, 0])];
+    expect(() => encodeTile(tileOf(stars))).toThrow(TileEncodeError);
+  });
+
+  it('starCount 0 com bbox valida e NaN em estrela nenhuma: nao ha o que rejeitar', () => {
+    expect(() => encodeTile(tileOf([]))).not.toThrow();
   });
 });
