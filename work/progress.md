@@ -14,6 +14,15 @@ Formato:
 
 ---
 
+## GU-504 — Paralelizacao do spatializer por galaxia com worker_threads
+**Data:** 2026-08-16 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-504/
+
+- `packages/pipeline/src/spatialize/parallel.ts` (L5-04): espacializacao por galaxia em `worker_threads` com SharedArrayBuffer (z === z0, aliasing do serial), pool cpus-1, subdivisao de galaxias grandes (alvo 400k) e times por water-filling `n*log2(n)` (aceites #1-#4). Arquitetura "conductor": main thread carrega/alooca/posiciona, constroi a quadtree (unico escritor) e despacha fases por mensagem (sem Atomics.wait). `createWorkerCore` e fonte unica da logica de worker (thread real e pool fake dos testes). CLI `--workers`/`--serial` (default paralelo). **Bit a bit identico ao serial** (aceite #6) para k=1/3/5 e threads reais.
+- **3 bugs reais pegos pelos testes de identidade:** (1) race de leitura/escrita no SAB — o passo completo por worker fazia a travesia do shard B ler posicoes ja movidas pelo shard A (serial 62 iters vs paralelo 84; em threads reais seria race nao deterministica) — fix: passo em DUAS fases (`stepGalaxyTraverse` = forcas so-leitura, `stepGalaxyMove` = movimento so-slot), duas rondas por iteracao; (2) despacho com k do agendador > numero de shards (`shards[1]` undefined) — time real = shards.length; (3) `fail()` nao resolvia `waitShardDone` pendentes — erro de worker virava HANG em vez de abortar — `ThreadWorkerHandle.fail()` resolve e o assert propaga.
+- **Bench honesto (Ryzen 7 3700X x16):** 100k estrelas: serial ~2.139ms/iteracao vs paralelo k=3 ~981ms/iteracao (**2.18x**). Extrapolacao ~30M escalada por n*log2(n): parede por iteracao ~132.6s realista (o BUILD da arvore roda no main thread — teto de escala; k>3 nao reduz build) / ~94.0s ideal. < 2h (aceite #5) exige convergencia real <= ~54 iteracoes; opcoes se passar disso: build num worker do time ou bucketSize maior. Suite pipeline **588 passed | 36 skipped** (integração PG local skipIf), typecheck 5/5 e lint limpos.
+
+---
+
 ## GU-503 — Simulacao de forcas com angulo dourado e ruido Perlin
 **Data:** 2026-08-15 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-503/
 

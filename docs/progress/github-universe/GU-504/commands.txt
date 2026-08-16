@@ -1,0 +1,26 @@
+# GU-504 — comandos executados (evidencia)
+
+## Testes e verificacao
+
+pnpm --filter @gu/pipeline test src/spatialize/parallel.test.ts   # 18 passed | 1 skipped (PG local indisponivel)
+pnpm --filter @gu/pipeline test src/spatialize/                   # 132 passed | 1 skipped
+pnpm --filter @gu/pipeline test                                   # 588 passed | 36 skipped
+pnpm -r typecheck                                                 # todos os 5 pacotes: Done
+pnpm --filter @gu/pipeline lint                                   # limpo
+pnpm lint                                                         # limpo
+
+## Benchmark (medicoes nesta maquina — AMD Ryzen 7 3700X x16, 32 GiB)
+
+pnpm --filter @gu/pipeline bench src/spatialize/parallel.bench.ts
+
+# Resultado (3 iteracoes, galaxia sintetica de 100k estrelas):
+#   serial (k=1)              6.416ms  -> ~2.139ms/iteracao
+#   paralelo (k=3, threads)   2.942ms  -> ~981ms/iteracao  (2.18x)
+# Extrapolacao ~30M (n*log2(n)): parede por iteracao ~132.6s realista
+#   (soma dos builds no main thread) / ~94.0s ideal.
+# Veredito: < 2h se convergencia real <= ~54 iteracoes (60 iters ~132.6min).
+
+## Depuracao registrada
+
+- src/spatialize/.debug-hang.ts foi usado para reproduzir o hang do k=3
+  (race traverse/move no SAB + fail() sem resolver esperas) e REMOVIDO depois.

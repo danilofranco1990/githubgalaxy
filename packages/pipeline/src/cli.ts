@@ -97,6 +97,7 @@ import {
   formatStarsReport,
   spatializeStars,
 } from './spatialize/forces.js';
+import { spatializeStarsParallel } from './spatialize/parallel.js';
 import {
   forceConfigFromEnv,
   resolveForceConfig,
@@ -1438,18 +1439,25 @@ export interface ParsedSpatializeStarsArgs {
   patch: ForceConfigPatch;
   /** Tamanho da pagina do keyset por galaxia (default SPATIALIZE_STARS_PAGE_SIZE). */
   pageSize: number;
+  /** Modo de execucao: 'parallel' (default, GU-504) | 'serial' (opt-out explicito). */
+  mode: 'parallel' | 'serial';
+  /** Tamanho do pool de workers (parallel; default defaultWorkerCount() = cpus - 1). */
+  workers?: number;
 }
 
 /**
  * Parse puro do spatialize-stars: --seed, --k1..--k5, --max-iterations,
- * --convergence-frac e --page-size, com defaults de config.ts. A faixa fina
- * de cada constante e validada por resolveForceConfig (o parse so garante
- * numero/forma) — calibracao corrompida lança na fronteira, nunca entra em
- * silencio no build (aceite #3).
+ * --convergence-frac, --page-size, --workers e --serial, com defaults de
+ * config.ts. A faixa fina de cada constante e validada por resolveForceConfig
+ * (o parse so garante numero/forma) — calibracao corrompida lança na
+ * fronteira, nunca entra em silencio no build (aceite #3). O default e
+ * PARALELO (GU-504); `--serial` opta pela execucao do GU-503.
  */
 export function parseSpatializeStarsArgs(argv: readonly string[]): ParsedSpatializeStarsArgs {
   const patch: ForceConfigPatch = {};
   let pageSize = SPATIALIZE_STARS_PAGE_SIZE;
+  let mode: 'parallel' | 'serial' = 'parallel';
+  let workers: number | undefined;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const value = argv[i + 1];
@@ -1484,11 +1492,20 @@ export function parseSpatializeStarsArgs(argv: readonly string[]): ParsedSpatial
         i += 1;
         break;
       }
+      case '--workers': {
+        workers = parsePositiveInteger(arg, value);
+        i += 1;
+        break;
+      }
+      case '--serial': {
+        mode = 'serial';
+        break;
+      }
       default:
         throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
     }
   }
-  return { patch, pageSize };
+  return { patch, pageSize, mode, workers };
 }
 
 function parsePositiveInteger(flag: string, value: string | undefined): number {
@@ -1516,11 +1533,13 @@ function parseU32(flag: string, value: string | undefined): number {
 }
 
 /**
- * Simulacao de forcas das estrelas (GU-503): uma galaxia por vez (nada em
- * memoria — a maior tem ~7M devs), angulo dourado + Perlin + Barnes-Hut do
- * GU-502, persistencia em devs.pos_* por chunks. Precedencia de config:
- * CLI > env (GU_FORCE_*) > defaults de config.ts (aceite #3). Imprime o
- * relatorio com TODAS as contagens (regra 6). Idempotente por sobrescrita.
+ * Simulacao de forcas das estrelas (GU-503/GU-504): uma galaxia por vez em
+ * memoria (a maior tem ~7M devs), angulo dourado + Perlin + Barnes-Hut do
+ * GU-502. DEFAULT PARALELO (GU-504): galaxias concorrentes em worker_threads
+ * com memoria compartilhada, pool de cpus - 1 (--workers ajusta); `--serial`
+ * roda o caminho do GU-503 bit a bit. Precedencia de config: CLI > env
+ * (GU_FORCE_*) > defaults de config.ts (aceite #3). Imprime o relatorio com
+ * TODAS as contagens (regra 6). Idempotente por sobrescrita.
  */
 export async function runSpatializeStars(
   argv: readonly string[],
@@ -1534,17 +1553,28 @@ export async function runSpatializeStars(
   try {
     const config = resolveForceConfig({ ...forceConfigFromEnv(), ...args.patch });
     log(
-      `iniciando (seed ${config.seed}, k1..k5 ${config.k1}/${config.k2}/${config.k3}/${config.k4}/${config.k5}, ` +
+      `iniciando (${args.mode}${args.workers !== undefined ? `, ${args.workers} worker(s)` : ''} — ` +
+        `seed ${config.seed}, k1..k5 ${config.k1}/${config.k2}/${config.k3}/${config.k4}/${config.k5}, ` +
         `max-iterations ${config.maxIterations}, convergence-frac ${config.convergenceFrac}, page-size ${args.pageSize})`,
     );
     let result;
     try {
-      result = await spatializeStars({
-        pool,
-        config,
-        pageSize: args.pageSize,
-        log,
-      });
+      if (args.mode === 'serial') {
+        result = await spatializeStars({
+          pool,
+          config,
+          pageSize: args.pageSize,
+          log,
+        });
+      } else {
+        result = await spatializeStarsParallel({
+          pool,
+          config,
+          pageSize: args.pageSize,
+          workers: args.workers,
+          log,
+        });
+      }
     } catch (error) {
       log(`falha ao posicionar estrelas: ${error instanceof Error ? error.message : String(error)}`);
       setExitCode(1);

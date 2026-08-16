@@ -116,7 +116,7 @@
 
 import type { PoolClient } from 'pg';
 import { starRadius } from '@gu/schema';
-import { computeRepulsion } from './barnes-hut.js';
+import { buildBarnesHutTree, computeRepulsionFromTree, type BarnesHutTree } from './barnes-hut.js';
 import { DEFAULT_FORCE_CONFIG, type ForceConfig } from './config.js';
 import { galaxyHash64 } from './galaxies.js';
 import { INSERT_RUN_DONE_SQL, INSERT_RUN_RUNNING_SQL } from '../classify/stars.js';
@@ -275,12 +275,16 @@ export interface InitialPlacementResult {
  * Colocacao inicial (aceite #2 e decisao 3): angulo = indice*137.5 graus +
  * ruido angular(dev_id), raio = R * (1 - 0.7*rank_commits/(n-1)), z =
  * galaxy.z + zInitFrac*R*noise2(ponto do dev). Pura e deterministica.
+ * Com `out` (GU-504): grava nos arrays fornecidos (views sobre o
+ * SharedArrayBuffer do conductor) em vez de alocar — mesma sequencia de
+ * escritas, mesmos bytes.
  */
 export function initialStarPositions(
   config: ForceConfig,
   galaxy: { x: number; y: number; z: number; radius: number },
   devIds: Uint32Array,
   commits: Float32Array,
+  out?: { xy?: Float32Array; z0?: Float32Array },
 ): InitialPlacementResult {
   const n = devIds.length;
   const noise2 = createPerlin2D(config.seed);
@@ -305,8 +309,8 @@ export function initialStarPositions(
     rankByStar[commitRank[r]!] = r;
   }
 
-  const xy = new Float32Array(n * 2);
-  const z0 = new Float32Array(n);
+  const xy = out?.xy ?? new Float32Array(n * 2);
+  const z0 = out?.z0 ?? new Float32Array(n);
   const radiusFrac = config.initialRadiusCommitFrac;
   for (let i = 0; i < n; i += 1) {
     const index = goldenIndex[i]!;
@@ -375,6 +379,256 @@ export function clampDrift(force: number, distToSecondaryGalaxy: number, driftMa
 }
 
 /**
+ * Passo da iteracao t (decisao 8): cooling linear de 1 ate minCooling
+ * vezes stepFrac * raio. Fonte unica — usada pelo serial, pelos workers e
+ * pelo conductor (GU-504): mesma formula, mesmos bytes.
+ */
+export function iterationStep(config: ForceConfig, t: number, radius: number): number {
+  const maxIterations = config.maxIterations;
+  const cooling =
+    maxIterations > 1
+      ? 1 - ((t - 1) / (maxIterations - 1)) * (1 - config.minCooling)
+      : 1;
+  return cooling * config.stepFrac * radius;
+}
+
+/**
+ * Deslocamento medio em ORDEM SERIAL do buffer de forcas (GU-504): soma os
+ * |F| normalizados (mesma formula do passo) na ordem de indice, sobre os
+ * valores do buffer apos o movimento (forcas nao mudam com o movimento —
+ * os slots so sao sobrescritos na iteracao seguinte). Bit a bit identico a
+ * acumulacao incremental do serial; o conductor usa esta funcao para decidir
+ * a convergencia com o MESMO valor que o serial calcularia.
+ */
+export function meanDisplacementFromForces(forces: Float32Array, step: number, forceRef: number): number {
+  const n = forces.length / 2;
+  let sum = 0;
+  for (let i = 0; i < n; i += 1) {
+    const fx = forces[2 * i]!;
+    const fy = forces[2 * i + 1]!;
+    const mag = Math.hypot(fx, fy);
+    if (mag > 0) {
+      sum += step * (mag / (mag + forceRef));
+    }
+  }
+  return sum / n;
+}
+
+/** Buffers explicitos de UMA iteracao (GU-504 — o mesmo codigo serve serial e workers). */
+export interface GalaxyIterationBuffers {
+  /** Posicoes x/y interleaved — in/out (n*2). Compartilhado no paralelo. */
+  xy: Float32Array;
+  /** z por estrela — in/out. NO SERIAL E NO PARALELO e o MESMO array de z0 (aliasing preservado). */
+  z: Float32Array;
+  /** z0 de restauracao — leitura; alias de `z` (o termo zRestoreK*(z0-z) e 0 por construcao, como no serial). */
+  z0: Float32Array;
+  /** Massas por estrela — leitura. */
+  masses: Float32Array;
+  /** Forcas acumuladas — in/out (n*2): slots do range SOBRESCRITOS pela repulsao, demais forcas SOMADAS. */
+  forces: Float32Array;
+  /** Fatia de estrelas desta chamada (serial: [0, n); worker: seu shard). */
+  range: { start: number; end: number };
+  /** Centroides das constelacoes pre-computados (pulls*2) — FONTE UNICA: o serial computa via computeConstellationCentroids antes do passo, o paralelo (conductor) idem sobre os mesmos xy. */
+  constellationCentroids: Float32Array;
+  /** Campo Perlin 2D deterministico (mesma seed => mesma permutacao em todo worker). */
+  noise2: (x: number, y: number) => number;
+  /** Escala espacial do Perlin = max(raio * perlinScaleFrac, 1e-6) — mesmo valor em todo worker. */
+  perlinScale: number;
+}
+
+/**
+ * UM passo de iteracao (aceites #1-#7): repulsao via arvore compartilhada +
+ * atracao + puxoes constelacionais + deriva poliglota + Perlin + movimento
+ * (x/y e z sutil), para as estrelas de `range`. Pura e deterministica: o
+ * resultado de cada estrela depende SO dos buffers (os mesmos em serial e
+ * paralelo) — a fatia de range nao altera bytes. Devuelve o deslocamento
+ * medio do range em ordem serial (para o serial, do universo inteiro).
+ */
+/**
+ * Fase 1 do passo de uma iteracao (GU-504): computa as FORCAS do range
+ * (repulsao Barnes-Hut + atracao ao nucleo + constelacional + deriva + ruido)
+ * e escreve os slots [2i, 2i+1] de forces. SOMENTE LEITURA de xy — o movimento
+ * fica na fase 2 (stepGalaxyMove). Isso preserva a semantica serial quando os
+ * shards rodam em paralelo: a travesia de qualquer shard ve as posicoes do
+ * INICIO da iteracao (nao as ja movidas por outro shard).
+ */
+export function stepGalaxyTraverse(
+  config: ForceConfig,
+  galaxy: { x: number; y: number; z: number; radius: number },
+  galaxies: readonly GalaxyPoint[],
+  commits: Float32Array,
+  secondaryGalaxy: Int32Array,
+  secondaryFrac: Float32Array,
+  constellations: readonly ConstellationPull[],
+  tree: BarnesHutTree,
+  buffers: GalaxyIterationBuffers,
+): void {
+  const { xy, forces, range } = buffers;
+
+  // 1. Repulsao mutua via Barnes-Hut (GU-502) — k2 do SDD (decisao 4).
+  //    Os slots do range sao SOBRESCRITOS (mesma semantica da saida do
+  //    computeRepulsion do GU-502); cada estrela e processada por exatamente
+  //    um worker (union dos ranges = todas).
+  computeRepulsionFromTree(tree, range, forces);
+
+  // 2. Atracao ao nucleo: k1 * sqrt(commits) rumo ao centro da galaxia.
+  for (let i = range.start; i < range.end; i += 1) {
+    const dx = galaxy.x - xy[2 * i]!;
+    const dy = galaxy.y - xy[2 * i + 1]!;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 0) {
+      const f = config.k1 * Math.sqrt(commits[i]!);
+      forces[2 * i] = forces[2 * i]! + (f * dx) / dist;
+      forces[2 * i + 1] = forces[2 * i + 1]! + (f * dy) / dist;
+    }
+  }
+
+  // 3. Atracao constelacional (decisao 5): puxao ao centroide dos membros
+  //    na mesma galaxia, forca k3 * (total_commits / member_count). Os
+  //    centroides vêm PRE-COMPUTADOS (computeConstellationCentroids, fonte
+  //    unica — serial e conductor paralelo produzem os mesmos bytes). Cada
+  //    worker puxa so os membros do seu range.
+  const centroids = buffers.constellationCentroids;
+  for (let c = 0; c < constellations.length; c += 1) {
+    const pull = constellations[c]!;
+    const members = pull.members;
+    if (members.length === 0) {
+      continue;
+    }
+    const cx = centroids[c * 2]!;
+    const cy = centroids[c * 2 + 1]!;
+    const strength = config.k3 * pull.strength;
+    for (let k = 0; k < members.length; k += 1) {
+      const idx = members[k]!;
+      if (idx < range.start || idx >= range.end) {
+        continue;
+      }
+      const dx = cx - xy[2 * idx]!;
+      const dy = cy - xy[2 * idx + 1]!;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 0) {
+        forces[2 * idx] = forces[2 * idx]! + (strength * dx) / dist;
+        forces[2 * idx + 1] = forces[2 * idx + 1]! + (strength * dy) / dist;
+      }
+    }
+  }
+
+  // 4. Deriva poliglota (decisao 6): k4 * fracao rumo a galaxia secundaria,
+  //    clampada a 15% da distancia ate ela.
+  for (let i = range.start; i < range.end; i += 1) {
+    const galaxyIdx = secondaryGalaxy[i]!;
+    if (galaxyIdx < 0) {
+      continue;
+    }
+    const target = galaxies[galaxyIdx]!;
+    const dx = target.x - xy[2 * i]!;
+    const dy = target.y - xy[2 * i + 1]!;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 0) {
+      const f = clampDrift(
+        config.k4 * secondaryFrac[i]!,
+        dist,
+        config.driftMaxFrac,
+      );
+      forces[2 * i] = forces[2 * i]! + (f * dx) / dist;
+      forces[2 * i + 1] = forces[2 * i + 1]! + (f * dy) / dist;
+    }
+  }
+
+  // 5. Ruido Perlin espacial (decisao 7): k5 * noise2(x/scale, y/scale),
+  //    campos x/y decorrelacionados por offset fixo.
+  const perlinScale = buffers.perlinScale;
+  const noise2 = buffers.noise2;
+  for (let i = range.start; i < range.end; i += 1) {
+    const nx = xy[2 * i]! / perlinScale;
+    const ny = xy[2 * i + 1]! / perlinScale;
+    forces[2 * i] = forces[2 * i]! + config.k5 * noise2(nx, ny);
+    forces[2 * i + 1] = forces[2 * i + 1]! + config.k5 * noise2(nx + NOISE_FIELD_OFFSET, ny + NOISE_FIELD_OFFSET);
+  }
+}
+
+/**
+ * Fase 2 do passo de uma iteracao (GU-504): MOVE as estrelas do range
+ * (decisao 8/9). Le so o proprio slot de forces/xy (nenhuma leitura
+ * entre-estrelas) — pode rodar concorrente entre shards sem race. O
+ * deslocamento medio ja foi decidido na fase 1 (o movimento nao altera as
+ * forcas).
+ */
+export function stepGalaxyMove(
+  config: ForceConfig,
+  t: number,
+  galaxy: { x: number; y: number; z: number; radius: number },
+  xy: Float32Array,
+  z: Float32Array,
+  z0: Float32Array,
+  forces: Float32Array,
+  range: { start: number; end: number },
+  noise2: (x: number, y: number) => number,
+  perlinScale: number,
+): void {
+  // 6. Deslocamento (decisao 8): passo sigmoide bounded com cooling linear.
+  const step = iterationStep(config, t, galaxy.radius);
+  for (let i = range.start; i < range.end; i += 1) {
+    const fx = forces[2 * i]!;
+    const fy = forces[2 * i + 1]!;
+    const mag = Math.hypot(fx, fy);
+    if (mag > 0) {
+      const magnitude = step * (mag / (mag + config.forceRef));
+      const dx = (magnitude * fx) / mag;
+      const dy = (magnitude * fy) / mag;
+      xy[2 * i] = xy[2 * i]! + dx;
+      xy[2 * i + 1] = xy[2 * i + 1]! + dy;
+      // z sutil (decisao 9): fracao do deslocamento planar + restauracao ao z0.
+      const nx = xy[2 * i]! / perlinScale;
+      const ny = xy[2 * i + 1]! / perlinScale;
+      const dz =
+        config.zForceFrac * magnitude * noise2(nx + NOISE_Z_OFFSET, ny + NOISE_Z_OFFSET) +
+        config.zRestoreK * (z0[i]! - z[i]!);
+      z[i] = z[i]! + dz;
+    } else {
+      z[i] = z[i]! + config.zRestoreK * (z0[i]! - z[i]!);
+    }
+  }
+}
+
+/**
+ * Passo COMPLETO de uma iteracao (serial): fase 1 (forcas) + fase 2
+ * (movimento) sobre o range. Bit a bit identico ao par
+ * stepGalaxyTraverse+stepGalaxyMove em sequencia (a forma paralela do
+ * GU-504).
+ */
+export function stepGalaxyIteration(
+  config: ForceConfig,
+  t: number,
+  galaxy: { x: number; y: number; z: number; radius: number },
+  galaxies: readonly GalaxyPoint[],
+  commits: Float32Array,
+  secondaryGalaxy: Int32Array,
+  secondaryFrac: Float32Array,
+  constellations: readonly ConstellationPull[],
+  tree: BarnesHutTree,
+  buffers: GalaxyIterationBuffers,
+): number {
+  const { xy, z, z0, forces, range } = buffers;
+  stepGalaxyTraverse(
+    config,
+    galaxy,
+    galaxies,
+    commits,
+    secondaryGalaxy,
+    secondaryFrac,
+    constellations,
+    tree,
+    buffers,
+  );
+  stepGalaxyMove(config, t, galaxy, xy, z, z0, forces, range, buffers.noise2, buffers.perlinScale);
+  // Deslocamento medio em ordem serial (mesmos bytes do serial: as forcas nao
+  // mudaram com o movimento). O serial decide a convergencia com este valor;
+  // o conductor do paralelo usa a MESMA funcao sobre o buffer completo.
+  return meanDisplacementFromForces(forces, iterationStep(config, t, galaxy.radius), config.forceRef);
+}
+
+/**
  * Simula as forcas de UMA galaxia ate a convergencia (aceite #5) ou o teto
  * (reportado). Pura e deterministica: mesma config + mesma entrada =>
  * exatamente as mesmas posicoes, bit a bit (aceite #4). Sem objeto por
@@ -404,12 +658,14 @@ export function simulateGalaxyForces(config: ForceConfig, input: GalaxyForcesInp
   }
   const placed = initialStarPositions(config, galaxy, input.devIds, input.commits);
   const xy = placed.xy;
-  const z = placed.z0;
+  const z = placed.z0; // ALIAS intencional: no serial (e no paralelo) z === z0 (restore morto — preservado bit a bit)
   const noise2 = createPerlin2D(config.seed);
   const perlinScale = Math.max(radius * config.perlinScaleFrac, 1e-6);
 
   // Forcas acumuladas (buffer reusado entre iteracoes).
   const forces = new Float32Array(n * 2);
+  // Centroides constelacionais (fonte unica — mesmo buffer que o paralelo).
+  const centroids = new Float32Array(input.constellations.length * 2);
   let finalMeanDisplacement = 0;
   let converged = false;
   let iterations = 0;
@@ -417,118 +673,28 @@ export function simulateGalaxyForces(config: ForceConfig, input: GalaxyForcesInp
   for (let t = 1; t <= maxIterations; t += 1) {
     iterations = t;
 
-    // 1. Repulsao mutua via Barnes-Hut (GU-502) — k2 do SDD (decisao 4).
-    const repulsion = computeRepulsion(xy, masses, {
+    // Repulsao + atracao + puxoes + deriva + Perlin + movimento: o MESMO
+    // passo que os workers do GU-504 executam sobre seus shards (range
+    // completo aqui). A arvore e construida a cada iteracao (unico escritor
+    // e o build; a travesia e somente leitura — o mesmo contrato paralelo).
+    const tree = buildBarnesHutTree(xy, masses, {
       theta: config.bhTheta,
       k: config.k2,
       bucketSize: config.bhBucketSize,
     });
-    forces.set(repulsion);
-
-    // 2. Atracao ao nucleo: k1 * sqrt(commits) rumo ao centro da galaxia.
-    for (let i = 0; i < n; i += 1) {
-      const dx = galaxy.x - xy[2 * i]!;
-      const dy = galaxy.y - xy[2 * i + 1]!;
-      const dist = Math.hypot(dx, dy);
-      if (dist > 0) {
-        const f = config.k1 * Math.sqrt(input.commits[i]!);
-        forces[2 * i] = forces[2 * i]! + (f * dx) / dist;
-        forces[2 * i + 1] = forces[2 * i + 1]! + (f * dy) / dist;
-      }
-    }
-
-    // 3. Atracao constelacional (decisao 5): puxao ao centroide dos membros
-    //    na mesma galaxia, forca k3 * (total_commits / member_count).
-    for (let c = 0; c < input.constellations.length; c += 1) {
-      const pull = input.constellations[c]!;
-      const members = pull.members;
-      if (members.length === 0) {
-        continue;
-      }
-      let cx = 0;
-      let cy = 0;
-      for (let k = 0; k < members.length; k += 1) {
-        const idx = members[k]!;
-        cx += xy[2 * idx]!;
-        cy += xy[2 * idx + 1]!;
-      }
-      cx /= members.length;
-      cy /= members.length;
-      const strength = config.k3 * pull.strength;
-      for (let k = 0; k < members.length; k += 1) {
-        const idx = members[k]!;
-        const dx = cx - xy[2 * idx]!;
-        const dy = cy - xy[2 * idx + 1]!;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 0) {
-          forces[2 * idx] = forces[2 * idx]! + (strength * dx) / dist;
-          forces[2 * idx + 1] = forces[2 * idx + 1]! + (strength * dy) / dist;
-        }
-      }
-    }
-
-    // 4. Deriva poliglota (decisao 6): k4 * fracao rumo a galaxia secundaria,
-    //    clampada a 15% da distancia ate ela.
-    for (let i = 0; i < n; i += 1) {
-      const galaxyIdx = input.secondaryGalaxy[i]!;
-      if (galaxyIdx < 0) {
-        continue;
-      }
-      const target = input.galaxies[galaxyIdx]!;
-      const dx = target.x - xy[2 * i]!;
-      const dy = target.y - xy[2 * i + 1]!;
-      const dist = Math.hypot(dx, dy);
-      if (dist > 0) {
-        const f = clampDrift(
-          config.k4 * input.secondaryFrac[i]!,
-          dist,
-          config.driftMaxFrac,
-        );
-        forces[2 * i] = forces[2 * i]! + (f * dx) / dist;
-        forces[2 * i + 1] = forces[2 * i + 1]! + (f * dy) / dist;
-      }
-    }
-
-    // 5. Ruido Perlin espacial (decisao 7): k5 * noise2(x/scale, y/scale),
-    //    campos x/y decorrelacionados por offset fixo.
-    for (let i = 0; i < n; i += 1) {
-      const nx = xy[2 * i]! / perlinScale;
-      const ny = xy[2 * i + 1]! / perlinScale;
-      forces[2 * i] = forces[2 * i]! + config.k5 * noise2(nx, ny);
-      forces[2 * i + 1] = forces[2 * i + 1]! + config.k5 * noise2(nx + NOISE_FIELD_OFFSET, ny + NOISE_FIELD_OFFSET);
-    }
-
-    // Deslocamento (decisao 8): passo sigmoide bounded com cooling linear.
-    const cooling =
-      maxIterations > 1
-        ? 1 - ((t - 1) / (maxIterations - 1)) * (1 - config.minCooling)
-        : 1;
-    const step = cooling * config.stepFrac * radius;
-    let sumDisplacement = 0;
-    for (let i = 0; i < n; i += 1) {
-      const fx = forces[2 * i]!;
-      const fy = forces[2 * i + 1]!;
-      const mag = Math.hypot(fx, fy);
-      if (mag > 0) {
-        const magnitude = step * (mag / (mag + config.forceRef));
-        const dx = (magnitude * fx) / mag;
-        const dy = (magnitude * fy) / mag;
-        xy[2 * i] = xy[2 * i]! + dx;
-        xy[2 * i + 1] = xy[2 * i + 1]! + dy;
-        // z sutil (decisao 9): fracao do deslocamento planar + restauracao ao z0.
-        const nx = xy[2 * i]! / perlinScale;
-        const ny = xy[2 * i + 1]! / perlinScale;
-        const dz =
-          config.zForceFrac * magnitude * noise2(nx + NOISE_Z_OFFSET, ny + NOISE_Z_OFFSET) +
-          config.zRestoreK * (placed.z0[i]! - z[i]!);
-        z[i] = z[i]! + dz;
-        sumDisplacement += magnitude;
-      } else {
-        z[i] = z[i]! + config.zRestoreK * (placed.z0[i]! - z[i]!);
-        sumDisplacement += 0;
-      }
-    }
-    finalMeanDisplacement = sumDisplacement / n;
+    computeConstellationCentroids(xy, input.constellations, centroids);
+    finalMeanDisplacement = stepGalaxyIteration(
+      config,
+      t,
+      galaxy,
+      input.galaxies,
+      input.commits,
+      input.secondaryGalaxy,
+      input.secondaryFrac,
+      input.constellations,
+      tree,
+      { xy, z, z0: placed.z0, masses, forces, range: { start: 0, end: n }, constellationCentroids: centroids, noise2, perlinScale },
+    );
     if (finalMeanDisplacement < config.convergenceFrac * radius) {
       converged = true;
       break;
@@ -680,7 +846,7 @@ function toSafeNonNegativeInteger(value: string | number, field: string): number
   return number;
 }
 
-function toFiniteNumber(value: string | number, field: string): number {
+export function toFiniteNumber(value: string | number, field: string): number {
   const number = typeof value === 'string' ? Number(value) : value;
   if (!Number.isFinite(number)) {
     throw new TypeError(`valor corrompido em ${field}: ${JSON.stringify(value)} (esperado numero finito)`);
@@ -760,13 +926,223 @@ function growF32(src: Float32Array, size: number): Float32Array {
   return next;
 }
 
+/** Galaxia posicionada pelo GU-501 (origem e raio da simulacao). */
+export interface GalaxyRecord {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
+/**
+ * Centroide por puxao constelacional (decisao 5) — NA MESMA ORDEM E FORMULA
+ * do serial (soma dos xy dos membros / member_count). No serial os centroides
+ * sao computados antes do passo (o passo so le); no paralelo (GU-504) o
+ * conductor computa nos MESMOS buffers compartilhados entre iteracoes — a
+ * forca de cada membro e bit a bit identica (a leitura de xy nao muda com o
+ * passo que ainda nao moveu ninguem).
+ */
+export function computeConstellationCentroids(
+  xy: Float32Array,
+  constellations: readonly ConstellationPull[],
+  out: Float32Array,
+): void {
+  for (let c = 0; c < constellations.length; c += 1) {
+    const pull = constellations[c]!;
+    const members = pull.members;
+    if (members.length === 0) {
+      out[c * 2] = 0;
+      out[c * 2 + 1] = 0;
+      continue;
+    }
+    let cx = 0;
+    let cy = 0;
+    for (let k = 0; k < members.length; k += 1) {
+      const idx = members[k]!;
+      cx += xy[2 * idx]!;
+      cy += xy[2 * idx + 1]!;
+    }
+    out[c * 2] = cx / members.length;
+    out[c * 2 + 1] = cy / members.length;
+  }
+}
+
+/** Contadores honestos da carga de UMA galaxia (regra 6 — nada em silencio). */
+export interface GalaxyLoadCounters {
+  devsWithoutSecondary: number;
+  devsWithConstellation: number;
+  devsWithoutConstellation: number;
+}
+
+/** Galaxia carregada e pronta para a simulacao (serial e paralela — GU-504). */
+export interface LoadedGalaxy {
+  galaxy: GalaxyRecord;
+  /** dev_id ASC (ordem do keyset; base dos indices deterministicos). */
+  devIds: Uint32Array;
+  commits: Float32Array;
+  secondaryGalaxy: Int32Array;
+  secondaryFrac: Float32Array;
+  constellations: ConstellationPull[];
+  counters: GalaxyLoadCounters;
+}
+
+/**
+ * Carrega TODA a galaxia do Postgres (decisao 1): devs por keyset
+ * (dev_id), linguagem secundaria das languages_percentages e memberships
+ * das constelacoes (decisao 5) — exatamente a sequencia do fluxo serial,
+ * extraida para ser a FONTE UNICA de carga (o paralelo do GU-504 consome o
+ * mesmo loader: mesmos devIds, mesmos indices, mesmos puxoes — a base da
+ * identidade bit a bit). Corrupcao (membership sem estrela) lança — nunca
+ * corta em silencio (regra 6).
+ */
+export async function loadGalaxyStars(
+  client: PoolClient,
+  galaxy: GalaxyRecord,
+  galaxyIndexById: Map<string, number>,
+  pageSize: number,
+): Promise<LoadedGalaxy> {
+  // ---- streaming dos devs da galaxia (decisao 1) ---------------------------
+  // Keyset: pagina parcial = fim (economiza o probe de terminacao no caso
+  // comum; galaxias com contagem exatamente multipla de pageSize fazem 1
+  // probe — contagem no relatorio e honesta, nada e cortado em silencio).
+  const buffers = new StarBuffers();
+  let cursor = 0;
+  const counters: GalaxyLoadCounters = {
+    devsWithoutSecondary: 0,
+    devsWithConstellation: 0,
+    devsWithoutConstellation: 0,
+  };
+  const consumePage = (rows: StarRowRaw[]): void => {
+    buffers.ensure(rows.length);
+    for (const row of rows) {
+      const devId = toSafeNonNegativeInteger(row.dev_id, `dev_id da galaxia ${galaxy.id}`);
+      const commitsTotal = toSafeNonNegativeInteger(
+        row.commits_total,
+        `commits_total do dev ${row.dev_id} da galaxia ${galaxy.id}`,
+      );
+      let secondary = -1;
+      let secondaryFrac = 0;
+      const languages = row.languages_percentages;
+      if (languages !== null && typeof languages === 'object') {
+        let best = 0;
+        for (const [language, frac] of Object.entries(languages)) {
+          if (language !== galaxy.id && frac > best) {
+            best = frac;
+            const galaxyIdx = galaxyIndexById.get(language);
+            if (galaxyIdx !== undefined) {
+              secondary = galaxyIdx;
+              secondaryFrac = frac;
+            }
+          }
+        }
+      }
+      if (secondary < 0) {
+        counters.devsWithoutSecondary += 1;
+      }
+      buffers.push(devId, commitsTotal, secondary, secondaryFrac);
+    }
+  };
+  for (;;) {
+    const pageResult = await client.query<StarRowRaw>(STARS_PAGE_SQL, [galaxy.id, cursor, pageSize]);
+    const rows = pageResult.rows;
+    if (rows.length === 0) {
+      break;
+    }
+    const lastDevId = toSafeNonNegativeInteger(rows[rows.length - 1]!.dev_id, `dev_id da galaxia ${galaxy.id}`);
+    consumePage(rows);
+    if (rows.length < pageSize) {
+      // Pagina parcial: fim da galaxia, sem probe extra.
+      break;
+    }
+    cursor = lastDevId;
+  }
+
+  const n = buffers.length;
+  const devIds = buffers.devIds.slice(0, n);
+
+  // ---- memberships (decisao 5): orgs do top-N puxam, as demais contam ----
+  const constellationsByOrg = new Map<number, { strength: number; devIds: number[] }>();
+  const withConstellation = new Uint8Array(n);
+  const withoutConstellation = new Uint8Array(n);
+  for (let offset = 0; offset < n; offset += pageSize) {
+    const chunk = Array.from(devIds.subarray(offset, offset + pageSize));
+    const membersResult = await client.query<MembershipRowRaw>(STARS_MEMBERSHIPS_SQL, [chunk]);
+    for (const row of membersResult.rows) {
+      const devId = toSafeNonNegativeInteger(row.dev_id, 'dev_id do membership');
+      const starIndex = binarySearch(devIds, devId);
+      if (starIndex < 0) {
+        throw new Error(
+          `corrupcao detectada: membership do dev ${devId} sem estrela na galaxia ` +
+            `'${galaxy.id}' (single-writer: mismatch e bug)`,
+        );
+      }
+      if (row.total_commits === null || row.member_count === null) {
+        // Org fora do top-N do GU-406: membership cortada — contada (regra 6).
+        withoutConstellation[starIndex] = 1;
+        continue;
+      }
+      withConstellation[starIndex] = 1;
+      const orgId = toSafeNonNegativeInteger(row.org_id, 'org_id do membership');
+      let entry = constellationsByOrg.get(orgId);
+      if (entry === undefined) {
+        const memberCount = toSafeNonNegativeInteger(row.member_count, `member_count da org ${orgId}`);
+        const totalCommits = toSafeNonNegativeInteger(row.total_commits, `total_commits da org ${orgId}`);
+        entry = {
+          // A massa compartilhada por membro (decisao 5).
+          strength: memberCount > 0 ? totalCommits / memberCount : 0,
+          devIds: [],
+        };
+        constellationsByOrg.set(orgId, entry);
+      }
+      entry.devIds.push(devId);
+    }
+  }
+  // Ordem deterministica dos puxoes: org_id ASC (decisao 5).
+  const constellations = [...constellationsByOrg.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, entry]) => {
+      entry.devIds.sort((a, b) => a - b);
+      const members = new Uint32Array(entry.devIds.length);
+      for (let k = 0; k < entry.devIds.length; k += 1) {
+        const index = binarySearch(devIds, entry.devIds[k]!);
+        if (index < 0) {
+          throw new Error(`corrupcao detectada: membro da org sem estrela na galaxia '${galaxy.id}'`);
+        }
+        members[k] = index;
+      }
+      return { strength: entry.strength, members };
+    });
+
+  let withCount = 0;
+  let withoutCount = 0;
+  for (let i = 0; i < n; i += 1) {
+    withCount += withConstellation[i]!;
+    withoutCount += withoutConstellation[i]!;
+  }
+  counters.devsWithConstellation += withCount;
+  counters.devsWithoutConstellation += withoutCount;
+
+  return {
+    galaxy,
+    devIds,
+    commits: buffers.commits.slice(0, n),
+    secondaryGalaxy: buffers.secondaryGalaxy.slice(0, n),
+    secondaryFrac: buffers.secondaryFrac.slice(0, n),
+    constellations,
+    counters,
+  };
+}
+
 /**
  * Posiciona todas as estrelas (aceites #1-#7): le as galaxias do GU-501,
  * simula uma galaxia por vez (decisao 1) e grava devs.pos_* em chunks
  * (decisao 10). Idempotente por sobrescrita: re-run nao duplica nem desloca
  * sem motivo — o mesmo banco produz as mesmas posicoes (aceite #4, testado
  * bit a bit na funcao pura e com folga de REAL no PG). Registra
- * pipeline_runs (stage 'spatialize-stars', target 'devs').
+ * pipeline_runs (stage 'spatialize-stars', target 'devs'). O caminho
+ * PARALELO do GU-504 usa o mesmo fluxo com um simulador diferente
+ * (ver parallel.ts).
  */
 export async function spatializeStars(options: SpatializeStarsOptions): Promise<SpatializeStarsResult> {
   const log = options.log ?? (() => {});
@@ -790,7 +1166,7 @@ export async function spatializeStars(options: SpatializeStarsOptions): Promise<
     const galaxiesResult = await client.query<GalaxyRowRaw>(STARS_GALAXIES_SQL);
     const galaxyPoints: GalaxyPoint[] = [];
     const galaxyIndexById = new Map<string, number>();
-    const galaxyRecords: Array<{ id: string; x: number; y: number; z: number; radius: number }> = [];
+    const galaxyRecords: GalaxyRecord[] = [];
     for (const row of galaxiesResult.rows) {
       const point = { x: toFiniteNumber(row.pos_x, `pos_x da galaxia ${row.id}`), y: toFiniteNumber(row.pos_y, `pos_y da galaxia ${row.id}`) };
       const radius = toFiniteNumber(row.radius, `radius da galaxia ${row.id}`);
@@ -823,135 +1199,26 @@ export async function spatializeStars(options: SpatializeStarsOptions): Promise<
     let meanDisplacementFracSum = 0;
 
     for (const galaxy of galaxyRecords) {
-      // ---- streaming dos devs da galaxia (decisao 1) -----------------------
-      // Keyset: pagina parcial = fim (economiza o probe de terminacao no caso
-      // comum; galaxias com contagem exatamente multipla de pageSize fazem 1
-      // probe — contagem no relatorio e honesta, nada e cortado em silencio).
-      const buffers = new StarBuffers();
-      let cursor = 0;
-      const consumePage = (rows: StarRowRaw[]): void => {
-        buffers.ensure(rows.length);
-        for (const row of rows) {
-          const devId = toSafeNonNegativeInteger(row.dev_id, `dev_id da galaxia ${galaxy.id}`);
-          const commitsTotal = toSafeNonNegativeInteger(
-            row.commits_total,
-            `commits_total do dev ${row.dev_id} da galaxia ${galaxy.id}`,
-          );
-          let secondary = -1;
-          let secondaryFrac = 0;
-          const languages = row.languages_percentages;
-          if (languages !== null && typeof languages === 'object') {
-            let best = 0;
-            for (const [language, frac] of Object.entries(languages)) {
-              if (language !== galaxy.id && frac > best) {
-                best = frac;
-                const galaxyIdx = galaxyIndexById.get(language);
-                if (galaxyIdx !== undefined) {
-                  secondary = galaxyIdx;
-                  secondaryFrac = frac;
-                }
-              }
-            }
-          }
-          if (secondary < 0) {
-            devsWithoutSecondary += 1;
-          }
-          buffers.push(devId, commitsTotal, secondary, secondaryFrac);
-        }
-      };
-      for (;;) {
-        const pageResult = await client.query<StarRowRaw>(STARS_PAGE_SQL, [galaxy.id, cursor, pageSize]);
-        const rows = pageResult.rows;
-        if (rows.length === 0) {
-          break;
-        }
-        const lastDevId = toSafeNonNegativeInteger(rows[rows.length - 1]!.dev_id, `dev_id da galaxia ${galaxy.id}`);
-        consumePage(rows);
-        if (rows.length < pageSize) {
-          // Pagina parcial: fim da galaxia, sem probe extra.
-          break;
-        }
-        cursor = lastDevId;
-      }
-
-      const n = buffers.length;
+      const loaded = await loadGalaxyStars(client, galaxy, galaxyIndexById, pageSize);
+      devsWithoutSecondary += loaded.counters.devsWithoutSecondary;
+      devsWithConstellation += loaded.counters.devsWithConstellation;
+      devsWithoutConstellation += loaded.counters.devsWithoutConstellation;
+      const { devIds } = loaded;
+      const n = devIds.length;
       if (n === 0) {
         emptyGalaxyCount += 1;
         log(`galaxia '${galaxy.id}': 0 devs (vazia) — sem posicoes a gravar`);
         continue;
       }
 
-      // ---- memberships (decisao 5): orgs do top-N puxam, as demais contam --
-      const devIds = buffers.devIds.slice(0, n);
-      const constellationsByOrg = new Map<number, { strength: number; devIds: number[] }>();
-      const withConstellation = new Uint8Array(n);
-      const withoutConstellation = new Uint8Array(n);
-      for (let offset = 0; offset < n; offset += pageSize) {
-        const chunk = Array.from(devIds.subarray(offset, offset + pageSize));
-        const membersResult = await client.query<MembershipRowRaw>(STARS_MEMBERSHIPS_SQL, [chunk]);
-        for (const row of membersResult.rows) {
-          const devId = toSafeNonNegativeInteger(row.dev_id, 'dev_id do membership');
-          const starIndex = binarySearch(devIds, devId);
-          if (starIndex < 0) {
-            throw new Error(
-              `corrupcao detectada: membership do dev ${devId} sem estrela na galaxia ` +
-                `'${galaxy.id}' (single-writer: mismatch e bug)`,
-            );
-          }
-          if (row.total_commits === null || row.member_count === null) {
-            // Org fora do top-N do GU-406: membership cortada — contada (regra 6).
-            withoutConstellation[starIndex] = 1;
-            continue;
-          }
-          withConstellation[starIndex] = 1;
-          const orgId = toSafeNonNegativeInteger(row.org_id, 'org_id do membership');
-          let entry = constellationsByOrg.get(orgId);
-          if (entry === undefined) {
-            const memberCount = toSafeNonNegativeInteger(row.member_count, `member_count da org ${orgId}`);
-            const totalCommits = toSafeNonNegativeInteger(row.total_commits, `total_commits da org ${orgId}`);
-            entry = {
-              // A massa compartilhada por membro (decisao 5).
-              strength: memberCount > 0 ? totalCommits / memberCount : 0,
-              devIds: [],
-            };
-            constellationsByOrg.set(orgId, entry);
-          }
-          entry.devIds.push(devId);
-        }
-      }
-      // Ordem deterministica dos puxoes: org_id ASC (decisao 5).
-      const constellations = [...constellationsByOrg.entries()]
-        .sort((a, b) => a[0] - b[0])
-        .map(([, entry]) => {
-          entry.devIds.sort((a, b) => a - b);
-          const members = new Uint32Array(entry.devIds.length);
-          for (let k = 0; k < entry.devIds.length; k += 1) {
-            const index = binarySearch(devIds, entry.devIds[k]!);
-            if (index < 0) {
-              throw new Error(`corrupcao detectada: membro da org sem estrela na galaxia '${galaxy.id}'`);
-            }
-            members[k] = index;
-          }
-          return { strength: entry.strength, members };
-        });
-
-      let withCount = 0;
-      let withoutCount = 0;
-      for (let i = 0; i < n; i += 1) {
-        withCount += withConstellation[i]!;
-        withoutCount += withoutConstellation[i]!;
-      }
-      devsWithConstellation += withCount;
-      devsWithoutConstellation += withoutCount;
-
       // ---- simulacao (aceites #1-#7) ---------------------------------------
       const result = simulateGalaxyForces(config, {
         galaxy,
         devIds,
-        commits: buffers.commits.slice(0, n),
-        secondaryGalaxy: buffers.secondaryGalaxy.slice(0, n),
-        secondaryFrac: buffers.secondaryFrac.slice(0, n),
-        constellations,
+        commits: loaded.commits,
+        secondaryGalaxy: loaded.secondaryGalaxy,
+        secondaryFrac: loaded.secondaryFrac,
+        constellations: loaded.constellations,
         galaxies: galaxyPoints,
       });
       if (!result.converged) {

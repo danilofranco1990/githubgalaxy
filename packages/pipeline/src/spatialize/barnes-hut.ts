@@ -111,18 +111,64 @@ export function defaultMinDist(positions: Float32Array): number {
   return (side > 0 ? side : 1) * BARNES_HUT_MIN_DIST_FRAC;
 }
 
+/** Buffers SoA da arvore (GU-504: podem ser views sobre um SharedArrayBuffer). */
+export interface BarnesHutTreeBuffers {
+  nodeMass: Float64Array;
+  nodeSx: Float64Array; // soma de m*x (centroide: sx/mass)
+  nodeSy: Float64Array;
+  nodeCountArr: Int32Array;
+  nodeStart: Int32Array;
+  nodeDepth: Uint8Array;
+  nodeChildBase: Int32Array;
+  child: Int32Array;
+  /** Ordem das estrelas apos a particao por quadrante — parte da arvore (a travesia le desta ordem). */
+  order: Int32Array;
+}
+
+/** Arvore construida — o que a travesia le (somente leitura, concorrente). */
+export interface BarnesHutTree {
+  n: number;
+  root: number;
+  rootSide: number;
+  minDist2: number;
+  theta: number;
+  k: number;
+  nodeCount: number;
+  /** Posicoes/massas usadas na construcao — a travesia le as MESMAS referencias (shared ou plain). */
+  positions: Float32Array;
+  masses: Float32Array;
+  buffers: BarnesHutTreeBuffers;
+}
+
 /**
- * Repulsao mutua via quadtree Barnes-Hut.
- *
- * @param positions Float32Array interleaved [x0, y0, x1, y1, ...] (aceite #5).
- * @param masses    Float32Array com a massa de cada estrela (length n).
- * @returns         Float32Array [fx0, fy0, ...] — forca resultante por estrela.
+ * Capacidade MAXIMA de nos da arvore para um dado n (GU-504 — buffers
+ * compartilhados tem tamanho fixo). Limite estrutural: cada no folha contem
+ * >= 1 estrela (folhas <= ceil(n/bucketSize) com a folha de profundidade
+ * maxima absorvendo o excesso) e cada no interno de grau >= 2 contribui
+ * com <= folhas - 1 nos; cadeias de nos de grau 1 (estrelas concentradas
+ * num quadrante) tem comprimento <= BARNES_HUT_MAX_DEPTH por folha.
+ * Cota: nos <= (MAX_DEPTH + 4) * folhas + 16. O construtor com buffers
+ * compartilhados LANÇA se o limite estourar (regra 6 — nunca silencioso);
+ * a margem sobre galaxias reais (folhas ~ n/bucketSize) e de 10-40x.
  */
-export function computeRepulsion(
+export function maxSharedNodes(n: number, bucketSize: number): number {
+  return (BARNES_HUT_MAX_DEPTH + 4) * Math.ceil(n / Math.max(1, bucketSize)) + 16;
+}
+
+/**
+ * Constroi a quadtree Barnes-Hut (decisoes 1-7) e devolve a arvore pronta
+ * para a travesia. Com `buffers` (GU-504): os arrays sao fornecidos pelo
+ * chamador (tipicamente views sobre um SharedArrayBuffer) e o build NAO
+ * cresce — estourar a capacidade LANÇA com as contagens (nunca em silencio).
+ * Sem `buffers`: aloca com crescimento por dobragem (comportamento do GU-502).
+ * Pura e deterministica: mesmas posicoes/massas => mesmos bytes.
+ */
+export function buildBarnesHutTree(
   positions: Float32Array,
   masses: Float32Array,
   options: BarnesHutOptions = {},
-): Float32Array {
+  buffers?: BarnesHutTreeBuffers,
+): BarnesHutTree {
   const n = masses.length;
   if (positions.length !== n * 2) {
     throw new Error(
@@ -139,8 +185,9 @@ export function computeRepulsion(
       throw new Error(`barnes-hut: massa invalida no indice ${i}: ${masses[i]!}`);
     }
   }
-  if (n === 0) return new Float32Array(0);
-  if (n === 1) return new Float32Array(2);
+  if (n === 0) {
+    throw new Error('barnes-hut: build de arvore com n = 0 (vazio e caso do chamador)');
+  }
 
   const theta = options.theta ?? BARNES_HUT_DEFAULT_THETA;
   const k = options.k ?? BARNES_HUT_DEFAULT_K;
@@ -167,24 +214,38 @@ export function computeRepulsion(
   const rootY = (minY + maxY) / 2 - rootSide / 2;
 
   // ---- ordem das estrelas: particao in-place por quadrante (decisao 2) -----
-  const order = new Int32Array(n);
+  // A ORDEM pertence a arvore (a travesia le dela); o `temp` da particao e
+  // rascunho local do build (unico escritor, GU-504) — nunca compartilhado.
+  const order = buffers?.order ?? new Int32Array(n);
   for (let i = 0; i < n; i++) order[i] = i;
   const temp = new Int32Array(n);
 
-  // ---- arvore SoA, com crescimento por dobragem ----------------------------
-  let cap = Math.max(64, Math.ceil(n / bucketSize) * 4 + 16);
+  // ---- arvore SoA -----------------------------------------------------------
+  const shared = buffers !== undefined;
+  let cap = shared
+    ? buffers.nodeMass.length
+    : Math.max(64, Math.ceil(n / bucketSize) * 4 + 16);
   let nodeCount = 0;
-  let nodeMass: Float64Array = new Float64Array(cap);
-  let nodeSx: Float64Array = new Float64Array(cap); // soma de m*x (centroide: sx/mass)
-  let nodeSy: Float64Array = new Float64Array(cap);
-  let nodeCountArr: Int32Array = new Int32Array(cap);
-  let nodeStart: Int32Array = new Int32Array(cap);
-  let nodeDepth: Uint8Array = new Uint8Array(cap);
-  let nodeChildBase: Int32Array = new Int32Array(cap);
-  let child: Int32Array = new Int32Array(cap * 4);
+  let nodeMass: Float64Array = buffers?.nodeMass ?? new Float64Array(cap);
+  let nodeSx: Float64Array = buffers?.nodeSx ?? new Float64Array(cap);
+  let nodeSy: Float64Array = buffers?.nodeSy ?? new Float64Array(cap);
+  let nodeCountArr: Int32Array = buffers?.nodeCountArr ?? new Int32Array(cap);
+  let nodeStart: Int32Array = buffers?.nodeStart ?? new Int32Array(cap);
+  let nodeDepth: Uint8Array = buffers?.nodeDepth ?? new Uint8Array(cap);
+  let nodeChildBase: Int32Array = buffers?.nodeChildBase ?? new Int32Array(cap);
+  let child: Int32Array = buffers?.child ?? new Int32Array(cap * 4);
 
   function ensure(extra: number): void {
     if (nodeCount + extra < cap) return;
+    if (shared) {
+      // Capacidade fixa dos buffers compartilhados (GU-504): a cota de
+      // maxSharedNodes tem margem de 10-40x sobre galaxias reais; estourar
+      // e uma distribuicao patologica e ABORTA em vez de cortar em silencio.
+      throw new Error(
+        `barnes-hut: arvore excedeu a capacidade compartilhada (${cap} nos, n=${n}, ` +
+          `bucketSize=${bucketSize}) — aumente o bucketSize ou reporte como bug`,
+      );
+    }
     let next = cap * 2;
     while (nodeCount + extra >= next) next *= 2;
     nodeMass = grow(nodeMass, next);
@@ -317,13 +378,61 @@ export function computeRepulsion(
 
   const root = build(0, n, 0, rootX, rootY, rootSide);
 
-  // ---- travesia por estrela: stack LIFO explicita (decisao 7) ---------------
-  const forces = new Float32Array(n * 2);
+  return {
+    n,
+    root,
+    rootSide,
+    minDist2,
+    theta,
+    k,
+    nodeCount,
+    positions,
+    masses,
+    buffers: {
+      nodeMass,
+      nodeSx,
+      nodeSy,
+      nodeCountArr,
+      nodeStart,
+      nodeDepth,
+      nodeChildBase,
+      child,
+      order,
+    },
+  };
+}
+
+/**
+ * Travesia da arvore por estrela (decisao 7) — SOMENTE leitura da arvore e
+ * das posicoes/massas (GU-504: varios workers travessam a MESMA arvore
+ * compartilhada em paralelo; o unico escritor e o construtor, que termina
+ * antes da travesia). Escreve a forca das estrelas de `range` (indices
+ * contiguos) nos slots [2i, 2i+1] de `out` — SOBRESCREVE os slots do range
+ * (sem acumular), mesmo contrato da antiga saida de computeRepulsion.
+ * Deterministico: a forca de cada estrela depende so da arvore (identica)
+ * e das posicoes/massas — bit a bit identico ao serial para QUALQUER
+ * particao de range (a estrela e processada por exatamente um worker).
+ */
+export function computeRepulsionFromTree(
+  tree: BarnesHutTree,
+  range: { start: number; end: number },
+  out: Float32Array,
+): void {
+  const { n, root, rootSide, minDist2, theta, k, positions: positionsRef, masses: massesRef, buffers: b } = tree;
+  const { nodeMass, nodeSx, nodeSy, nodeCountArr, nodeStart, nodeDepth, nodeChildBase, child, order } = b;
+  if (range.start < 0 || range.end > n || range.start >= range.end) {
+    throw new Error(
+      `barnes-hut: range invalido [${range.start}, ${range.end}) para n=${n}`,
+    );
+  }
+  if (out.length !== n * 2) {
+    throw new Error(`barnes-hut: out (${out.length}) != 2 * n (${n * 2})`);
+  }
   const stack = new Int32Array(512);
-  for (let i = 0; i < n; i++) {
-    const xi = positions[2 * i]!;
-    const yi = positions[2 * i + 1]!;
-    const mi = masses[i]!;
+  for (let i = range.start; i < range.end; i++) {
+    const xi = positionsRef[i * 2]!;
+    const yi = positionsRef[i * 2 + 1]!;
+    const mi = massesRef[i]!;
     if (mi === 0) continue; // massa zero e inerte (decisao 3)
     let fx = 0;
     let fy = 0;
@@ -359,14 +468,14 @@ export function computeRepulsion(
         for (let idx = nodeStart[node]!; idx < end; idx++) {
           const j = order[idx]!;
           if (j === i) continue;
-          const xj = positions[2 * j]!;
-          const yj = positions[2 * j + 1]!;
+          const xj = positionsRef[j * 2]!;
+          const yj = positionsRef[j * 2 + 1]!;
           const dx = xi - xj;
           const dy = yi - yj;
           let d2 = dx * dx + dy * dy;
           if (d2 < minDist2) d2 = minDist2;
           const d = Math.sqrt(d2);
-          const f = (k * mi * masses[j]!) / d2;
+          const f = (k * mi * massesRef[j]!) / d2;
           fx += (f * dx) / d;
           fy += (f * dy) / d;
         }
@@ -395,9 +504,31 @@ export function computeRepulsion(
         }
       }
     }
-    forces[2 * i] = fx;
-    forces[2 * i + 1] = fy;
+    out[i * 2] = fx;
+    out[i * 2 + 1] = fy;
   }
+}
+
+/**
+ * Repulsao mutua via quadtree Barnes-Hut (GU-502) — construir + travesia
+ * completa. O resultado e bit a bit identico ao serial do GU-502; a
+ * travesia por range e a forma paralela do GU-504.
+ *
+ * @param positions Float32Array interleaved [x0, y0, x1, y1, ...] (aceite #5).
+ * @param masses    Float32Array com a massa de cada estrela (length n).
+ * @returns         Float32Array [fx0, fy0, ...] — forca resultante por estrela.
+ */
+export function computeRepulsion(
+  positions: Float32Array,
+  masses: Float32Array,
+  options: BarnesHutOptions = {},
+): Float32Array {
+  const n = masses.length;
+  if (n === 0) return new Float32Array(0);
+  if (n === 1) return new Float32Array(2);
+  const tree = buildBarnesHutTree(positions, masses, options);
+  const forces = new Float32Array(n * 2);
+  computeRepulsionFromTree(tree, { start: 0, end: n }, forces);
   return forces;
 }
 

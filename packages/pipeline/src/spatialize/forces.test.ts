@@ -994,7 +994,12 @@ describe('spatializeStars — fluxo com fakes', () => {
 describe('CLI spatialize-stars', () => {
   it('parseSpatializeStarsArgs: defaults e flags (aceite #3)', () => {
     const defaults = parseSpatializeStarsArgs([]);
-    expect(defaults).toEqual({ patch: {}, pageSize: SPATIALIZE_STARS_PAGE_SIZE });
+    expect(defaults).toEqual({
+      patch: {},
+      pageSize: SPATIALIZE_STARS_PAGE_SIZE,
+      mode: 'parallel',
+      workers: undefined,
+    });
 
     const overridden = parseSpatializeStarsArgs([
       '--k1', '2.5', '--k2', '0', '--k4', '1', '--seed', '42',
@@ -1009,6 +1014,14 @@ describe('CLI spatialize-stars', () => {
       convergenceFrac: 0.05,
     });
     expect(overridden.pageSize).toBe(1000);
+    expect(overridden.mode).toBe('parallel');
+
+    // GU-504: --workers limita o pool; --serial opta pelo caminho do GU-503.
+    expect(parseSpatializeStarsArgs(['--workers', '4']).workers).toBe(4);
+    expect(parseSpatializeStarsArgs(['--serial']).mode).toBe('serial');
+    expect(parseSpatializeStarsArgs(['--serial', '--workers', '2']).mode).toBe('serial');
+    expect(() => parseSpatializeStarsArgs(['--workers', '0'])).toThrow(RangeError);
+    expect(() => parseSpatializeStarsArgs(['--workers', 'abc'])).toThrow(RangeError);
 
     expect(() => parseSpatializeStarsArgs(['--k1'])).toThrow(RangeError);
     expect(() => parseSpatializeStarsArgs(['--k1', 'abc'])).toThrow(RangeError);
@@ -1022,13 +1035,13 @@ describe('CLI spatialize-stars', () => {
     expect(() => parseSpatializeStarsArgs(['--desconhecido'])).toThrow(RangeError);
   });
 
-  it('caminho inteiro: flags viram config resolvida (CLI > env > defaults), imprime relatorio, fecha deps', async () => {
+  it('caminho inteiro (serial explicito): flags viram config resolvida (CLI > env > defaults), imprime relatorio, fecha deps', async () => {
     const pg = happyFake();
     const logged: string[] = [];
     const outputs: string[] = [];
     let exitCode = 0;
     let ended = false;
-    await runSpatializeStars(['--k1', '2', '--page-size', '3'], {
+    await runSpatializeStars(['--serial', '--k1', '2', '--page-size', '3'], {
       pool: {
         connect: async () => pg as unknown as PoolClient,
         end: async () => {

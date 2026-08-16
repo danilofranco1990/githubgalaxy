@@ -28,3 +28,6 @@ export * from './classify/opt-out.js';
 export * from './spatialize/galaxies.js';
 export * from './spatialize/config.js';
 export * from './spatialize/forces.js';
+export * from './spatialize/barnes-hut.js';
+export * from './spatialize/parallel.js';
+export * from './spatialize/parallel-core.js';

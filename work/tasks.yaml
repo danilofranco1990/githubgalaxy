@@ -898,7 +898,12 @@ tasks:
       - pnpm --filter @gu/pipeline test src/spatialize/parallel.test.ts
     filesHint:
       - packages/pipeline/src/spatialize/parallel.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-504
+    completedAt: "2026-08-16T15:45:00-03:00"
+    riskNotes:
+      - "Build da arvore roda no MAIN THREAD (nao paraleliza) — teto de escala: parede por iteracao ~132.6s realista na distribuicao ~30M. < 2h exige convergencia real <= ~54 iteracoes; se passar disso: mover o build para um worker do time ou aumentar bucketSize (ver GU-504/summary.md, secao Medicoes)."
+      - "Convergencia real (iteracoes) ainda nao medida em dados reais — integracao PG local da suite (skipIf) e GU-505 medem."
 
   # ================================================================
   # L6 — Octree, tiles e publicacao  [Squad Dados]
