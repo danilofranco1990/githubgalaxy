@@ -112,3 +112,23 @@ export const TILE_MAGIC = 0x47554e49;
  * publicados — tiles de versoes diferentes nao sao compativeis entre si.
  */
 export const TILE_SCHEMA_VERSION = 2;
+
+/**
+ * Magic number do header do `tile_index.bin` (GU-601).
+ *
+ * O valor 0x54494E44 corresponde aos bytes `54 49 4E 44` = "TIND" quando lidos do mais
+ * significativo para o menos significativo. O indice e little-endian, entao os bytes
+ * GRAVADOS em disco ficam na ordem inversa: `44 4E 49 54` ("DNIT") — mesmo padrao do
+ * `TILE_MAGIC` do tile ("INUG" em disco), esperado, nao um bug.
+ *
+ * `decodeTileIndex` rejeita qualquer buffer cujo `magic` nao bata com este valor.
+ */
+export const TILE_INDEX_MAGIC = 0x54494e44;
+
+/**
+ * Versao do schema binario do `tile_index.bin` (GU-601). Mudar o layout de
+ * `encodeTileIndex`/`decodeTileIndex` exige incrementar este valor — o indice e contrato
+ * entre o pipeline (GU-601 escreve) e o motor 3D (GU-803 le para o frustum culling), e os
+ * dois lados precisam falhar alto, nunca decodificar com offsets errados.
+ */
+export const TILE_INDEX_SCHEMA_VERSION = 1;

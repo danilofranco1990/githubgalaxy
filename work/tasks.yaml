@@ -924,7 +924,15 @@ tasks:
       - pnpm --filter @gu/pipeline test src/tile/octree.test.ts
     filesHint:
       - packages/pipeline/src/tile/octree.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-601
+    completedAt: 2026-08-16
+    riskNotes:
+      - "Contrato NOVO: tile_index.bin virou codec em packages/schema (tile-index-codec.ts, magic 0x54494E44, header 40 + 44E bytes SoA). GU-803 (leitor no cliente) deve usar decodeTileIndex — reimplementar o parse em packages/universe recria o risco R-05. Bump de TILE_INDEX_SCHEMA_VERSION obrigatorio ao mudar o layout."
+      - "tileStars guardam INDICES da entrada (nao devIds): o writer de GU-604 mapeia index -> registro completo na hora de encodar. Ordem das folhas = devId asc, amostras = (massa desc, devId asc) — tiles sao byte-identicos independente da ordem das linhas do Postgres."
+      - "Estrelas exatamente na metade de uma celula vao para o octante 'alto' (regra >= fixa) — comportamento determinista por construcao, nao documentado em ADR."
+      - "Memoria pior caso ~30M: ~3.7k folhas + internos, amostras 8192 ≈ ~120 MB de indices u32 — aceitavel para build local; GU-604 pode iterar result.nodes em streaming se apertar."
+      - "Regiao que estoura a capacidade na profundidade maxima lanca OctreeCapacityError (regra #6) — nao ha 'corte' de estrelas em nenhum cenario."
 
   - id: GU-602
     agent: test-engineer

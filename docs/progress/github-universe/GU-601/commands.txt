@@ -1,0 +1,25 @@
+# GU-601 — comandos executados (evidencia)
+
+## Testes e verificacao
+
+pnpm --filter @gu/pipeline test src/tile/octree.test.ts   # 22 passed (verify do acceptance)
+pnpm --filter @gu/schema test src/tile-index-codec.test.ts  # 11 passed
+pnpm --filter @gu/pipeline test                           # 610 passed | 36 skipped
+pnpm --filter @gu/schema test                             # 318 passed
+pnpm -r typecheck                                         # todos os 5 pacotes: Done
+pnpm lint                                                 # limpo
+
+## Arquivos criados
+
+- packages/pipeline/src/tile/octree.ts        (construtor do octree, ~420 linhas)
+- packages/pipeline/src/tile/octree.test.ts   (22 testes de aceite)
+- packages/schema/src/tile-index-codec.ts     (codec binario do tile_index.bin)
+- packages/schema/src/tile-index-codec.test.ts (11 testes: bytes literais + round-trip)
+- packages/schema/src/constants.ts            (TILE_INDEX_MAGIC, TILE_INDEX_SCHEMA_VERSION)
+- packages/schema/src/index.ts                (export do codec)
+
+## Depuracao registrada
+
+- packages/pipeline/src/tile/__dbg__/dbg.test.ts reproduziu a diferenca de
+  determinismo (indices vs devIds) e o estouro em 2/0/1/1; REMOVIDO depois.
+- Aps de debug temporarios em /tmp tambem removidos.

@@ -1037,3 +1037,29 @@ Nao promover a `TODO` sem reabrir o `ADR-20260728-hospedagem` — aceitar essas 
   o dev olha. A API mantem semantica de biblioteca (cwd).
 - **Performance:** 1M estrelas em **941 ms** (CLI completo, re-verificacao final) vs teto de 30s —
   folga ~30x. Tile de 1M = 36.000.040 bytes (40 + 36N, sem corte).
+
+## GU-601 — Construtor de octree com capacidade por tile
+**Data:** 2026-08-16 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-601/
+
+- `packages/pipeline/src/tile/octree.ts` (L6-01): subdivisao recursiva ate nenhum tile exceder
+  `tile_capacity` (default 8192), amostra representativa (topo de `metric_mass`, desempate por
+  `devId`) nos tiles internos — nunca vazios, `maxDepth` configuravel (default 9),
+  `tile_index.bin` com path/bbox/contagem, determinismo byte a byte independente da ordem das
+  linhas da entrada (folhas por devId asc, particao por octante estavel, sem PRNG/hash).
+  22 testes em `octree.test.ts` (verify do acceptance) — todos os 6 criterios cobertos.
+- **Contrato NOVO em `packages/schema`:** `tile-index-codec.ts` (magic `0x54494E44`, header 40 +
+  corpo SoA 44 bytes/entrada: depth/x/y/z/starCount u32 + bboxMin/Max f32x3, zero-copia) — o
+  indice e lido pelo motor 3D (GU-803), entao mora no pacote de contrato (regra #4/R-05), com
+  11 testes de bytes literais + round-trip + erros nomeados (inclusive buffer MAIOR que o
+  declarado — append detectado). `TILE_INDEX_SCHEMA_VERSION = 1`.
+- **Determinismo verificado adversarialmente:** entrada reversa e rotacionada produzem o MESMO
+  `tile_index.bin` byte a byte e os mesmos devIds por tile; bbox do indice e f32 (tolerancia
+  1e-6 no teste, f64 na arvore).
+- **Regra #6 em pratica:** estrela fora dos bounds / NaN / Infinity lanca `OctreeBoundsError`;
+  regiao que estoura a capacidade na profundidade maxima lanca `OctreeCapacityError` com
+  contagens — nao existe cenario de corte silencioso.
+- **Depuracao registrada:** AoS vs SoA no codec (u8+padding quebrava zero-copia), teste de
+  determinismo comparava indices em vez de devIds, dados de teste com estrelas exatamente nas
+  metades das celulas (nunca separam), duplicatas no coletor de regiao do teste de amostra.
+- **Suite:** pipeline **610 passed | 36 skipped**; schema **318 passed**; `pnpm -r typecheck` 5/5;
+  lint limpo.
