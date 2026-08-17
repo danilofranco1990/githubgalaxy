@@ -1,0 +1,31 @@
+# GU-604 — comandos executados (evidencia)
+
+## Testes e verificacao
+
+pnpm --filter @gu/pipeline test src/tile/publish.test.ts   # 18 passed (17 unit + 1 integracao MinIO real)
+pnpm --filter @gu/pipeline typecheck                      # tsc --noEmit: Done
+pnpm -r typecheck                                         # todos os 5 pacotes: Done
+pnpm -r test                                              # schema 327 passed | pipeline 675 passed | 2 skipped
+pnpm lint                                                 # limpo
+
+## Integracao (aceite #7)
+
+docker compose up -d                                      # infra/docker — MinIO na porta host 9010 (ja up)
+pnpm --filter @gu/pipeline test src/tile/publish.test.ts  # integracao roda (18/18, sem skip)
+
+## Arquivos criados/alterados
+
+- packages/pipeline/src/tile/publish.ts      (manifest + publicacao atomica + retencao, ~640 linhas)
+- packages/pipeline/src/tile/publish.test.ts (17 unit + 1 integracao MinIO)
+- packages/pipeline/src/index.ts             (export do publish)
+
+## Depuracao registrada
+
+- Fake S3 inicial devolvia JSON no ListObjectsV2 — o SDK S3 parseia XML;
+  reescrito com ListBucketResult/DeleteResult reais e DeleteObjects via
+  POST ?delete com corpo XML.
+- Vec3 (readonly) vs tupla mutavel exigida pelo schema do manifest.
+- Fake pool nao casava o SQL multilinha do commitCoverageFromRuns
+  (matcher com whitespace normalizado).
+- Seed do teste de aceite #1 inconsistente (orgs 1 com 1 constelacao — nao
+  disparava refineRecorte); corrigido para orgs 0.

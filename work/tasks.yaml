@@ -996,7 +996,14 @@ tasks:
       - pnpm --filter @gu/pipeline test src/tile/publish.test.ts
     filesHint:
       - packages/pipeline/src/tile/publish.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-604
+    completedAt: 2026-08-16
+    riskNotes:
+      - "Centroide NULL (build fresco, L4 antes de L5) exclui a nebulosa/constelacao do manifest — nunca posicao inventada; recorte numerico no meta (regra #6)"
+      - "Sem cobertura de linguagem medida ou janela de ingestao vazia o manifest NAO publica (PublishDataUnavailableError) — numero inventado nunca"
+      - "latest.json e ponteiro minimo {version, schema_version} com max-age=300; artefatos versionados imutaveis; tudo brotli"
+      - "Retencao apaga manifest + tile_index + tiles/{version} da versao expirada; falha de delecao logada, nunca falha a publicacao"
 
   - id: GU-605
     agent: data-engineer
