@@ -14,6 +14,17 @@ Formato:
 
 ---
 
+## GU-605 — Comando build-universe orquestrando L3 a L6
+**Data:** 2026-08-17 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-605/
+
+- `packages/pipeline/src/build-universe.ts` (L6-05): orquestrador de 13 etapas na ordem coverage-gate -> reconcile -> classify (stars, galaxies, black-holes, opt-out, nebulas, constellations) -> spatialize (galaxies, stars paralelo GU-504) -> octree -> tiles -> publish, cada etapa gravando pipeline_runs (running -> done/error com contagens reais, nunca "1" generico). CLI `pnpm pipeline build-universe [--dry-run] [--threshold N]` (default 85). **30/30 testes** + cli.test 3/3; typecheck 5/5, lint 0; suite pipeline 708/710 (2 skipped pre-existentes). Dry-run real conectou PG 5434 + ClickHouse (110.728.567 pushes) e abortou limpo no gate `unavailable` (ADR-20260802) com exit 1 — comportamento correto provado em dados reais.
+- **DESVIO DO ACEITE #5 (lock via Redis):** Redis nao existe em runtime (ADR-hospedagem) — lock via advisory lock do Postgres `pg_try_advisory_lock(0x47554e42)` em conexao dedicada, precedente do GU-104; unlock no finally sempre executa; lock em uso = exit 0 (build em andamento e sucesso, nao erro). Registrado no header e na evidencia.
+- **Anti-corte silencioso (regra 6):** validacao da fatia antes do octree — galaxia inexistente aborta citando dev_id, `galaxy_id NULL` restante apos classify aborta com contagem, devs fora do universo (in_universe=false) e sem posicao sao CONTADOS e logados, nunca descartados em silencio. `--dry-run` roda gate real + tudo ate o encode dos tiles (com tamanhos cru/brotli), menos upload e ponteiro.
+- **2 bugs reais pegos:** vazamento de conexao do pool no early-return do lock (release antes do return); matcher de SQL por `startsWith` cego a newline inicial (SQLs abrem com `\n` — trocado por `includes`).
+- Follow-ups registrados (fora da task): flake pre-existente loader.test.ts (timeout 5s sob suite cheia, 2,3s isolado — sugerido 15s); ambiente local sem metrica de commits (formato novo GH Archive) limita o dry-run completo ate tiles a dados pos-GU-109.
+
+---
+
 ## GU-504 — Paralelizacao do spatializer por galaxia com worker_threads
 **Data:** 2026-08-16 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-504/
 
@@ -129,14 +140,14 @@ Formato:
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 6/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 2/4 | Dados |
-| L6 — Tiles | GU-601 a GU-606 | 0/6 | Dados |
+| L6 — Tiles | GU-601 a GU-606 | 5/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
 | L8 — Motor 3D | GU-801 a GU-810 | 0/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **30/76** (+2 DEFERRED) | |
+| **Total** | | **31/76** (+2 DEFERRED) | |
 
 ## Gates
 

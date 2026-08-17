@@ -224,8 +224,12 @@ interface CoverageHistoryRow {
   coverage_pct: number | null;
 }
 
-/** Ordem deterministica: id COLLATE "C" (mesma leitura do spatializer, GU-501). */
-const GALAXIES_SQL =
+/**
+ * Ordem deterministica: id COLLATE "C" (mesma leitura do spatializer, GU-501).
+ * Exportada (GU-605): o build-universe resolve o indice u16 das galaxias com a
+ * MESMA query/ordem — duplicar o texto criaria segunda fonte de verdade.
+ */
+export const GALAXIES_SQL =
   `SELECT id, name, pos_x, pos_y, pos_z, radius, dev_count, total_commits ` +
   `FROM galaxies ORDER BY id COLLATE "C"`;
 

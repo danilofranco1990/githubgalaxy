@@ -1,4 +1,4 @@
-// CLI de subcomandos do pipeline (GU-104, GU-108, GU-204, GU-205).
+// CLI de subcomandos do pipeline (GU-104, GU-108, GU-204, GU-205, GU-605).
 //
 //   pnpm pipeline ingest [--from AAAA-MM-DD] [--to AAAA-MM-DD]
 //                        [--window 24h | 30d | full] [--since-last] [--dry-run]
@@ -15,6 +15,7 @@
 //                                   [--blocklist a,b,c]
 //   pnpm pipeline classify-constellations [--page-size N] [--top-n N]
 //   pnpm pipeline apply-opt-out
+//   pnpm pipeline build-universe [--dry-run] [--threshold N]
 //
 // Decisoes:
 // * Subcomando obrigatorio ('ingest' | 'stats' | 'resolve-language' | 'coverage'): 'stats' mede o que o gate
@@ -122,7 +123,10 @@ import {
   truncateHourUtc,
   type ProgressUpdate,
 } from './ingest/orchestrator.js';
+import { runBuildUniverse } from './build-universe.js';
+import { tileWriterConfigFromEnv } from './tile/writer.js';
 
+export { runBuildUniverse, parseBuildUniverseArgs } from './build-universe.js';
 export type WindowSpec = '24h' | '30d' | 'full';
 
 export interface ParsedIngestArgs {
@@ -416,10 +420,18 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'build-universe') {
+    await runBuildUniverse(argv.slice(1), {
+      clickhouse: createClient(clickhouseConfigFromEnv()),
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+      s3: tileWriterConfigFromEnv(),
+    });
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies' | 'spatialize-stars')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies' | 'spatialize-stars' | 'build-universe')`,
     );
   }
   const args = parseIngestArgs(argv);

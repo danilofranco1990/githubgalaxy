@@ -1,0 +1,21 @@
+# GU-605 — Comandos executados (2026-08-17)
+
+## Implementação e integração
+- `packages/pipeline/src/build-universe.ts` — orquestrador (13 etapas, lock, dry-run, validação da fatia)
+- `packages/pipeline/src/cli.ts` — subcomando `build-universe` + re-exports
+- `packages/pipeline/src/index.ts` — `export * from './build-universe.js'`
+- `packages/pipeline/src/tile/publish.ts` — exportado `GALAXIES_SQL` (usado pelo build)
+
+## Testes
+- `pnpm --filter @gu/pipeline test src/build-universe.test.ts` — 30/30 PASS (fakes sem banco)
+- `pnpm --filter @gu/pipeline test src/cli.test.ts` — 3/3 PASS (verify oficial da task)
+- `pnpm --filter @gu/pipeline test` — 36/36 arquivos, 708/710 (2 skipped pré-existentes; 1 flake de timeout no loader, passa isolado — ver summary.md)
+
+## Verificação estática
+- `pnpm -r typecheck` — 5/5 pacotes, 0 erros (outputs/typecheck-lint.txt)
+- `pnpm lint` — 0 problemas (outputs/typecheck-lint.txt)
+
+## CLI real (stack local; PG na porta 5434)
+- `PGPORT=5434 pnpm pipeline build-universe --dry-run`
+  → conectou PG+ClickHouse reais; gate de cobertura `unavailable` (ADR-20260802) → abortou
+  com exit 1 e mensagem clara, sem publicar nada (outputs/dry-run-real.txt)

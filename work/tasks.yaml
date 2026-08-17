@@ -1022,7 +1022,9 @@ tasks:
       - pnpm pipeline build-universe --dry-run
     filesHint:
       - packages/pipeline/src/build-universe.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-605
+    completedAt: 2026-08-17
 
   - id: GU-606
     agent: data-engineer

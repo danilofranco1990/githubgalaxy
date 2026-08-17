@@ -1,0 +1,29 @@
+=== pnpm -r typecheck (2026-08-17) ===
+Scope: 5 of 6 workspace projects
+packages/config typecheck$ tsc --noEmit
+packages/config typecheck: Done
+packages/schema typecheck$ tsc --noEmit
+packages/schema typecheck: Done
+packages/pipeline typecheck$ tsc --noEmit
+packages/universe typecheck$ tsc --noEmit
+packages/universe typecheck: Done
+packages/pipeline typecheck: Done
+apps/web typecheck$ tsc --noEmit
+apps/web typecheck: Done
+
+=== pnpm lint ===
+
+> githubgalaxy@0.0.0 lint C:\Users\Danilo\Documents\Projetos\githubgalaxy
+> pnpm -r lint
+
+Scope: 5 of 6 workspace projects
+packages/config lint$ eslint .
+packages/config lint: Done
+packages/schema lint$ eslint .
+packages/schema lint: Done
+packages/pipeline lint$ eslint .
+packages/universe lint$ eslint .
+packages/universe lint: Done
+packages/pipeline lint: Done
+apps/web lint$ eslint .
+apps/web lint: Done
