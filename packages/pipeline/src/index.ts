@@ -31,3 +31,4 @@ export * from './spatialize/forces.js';
 export * from './spatialize/barnes-hut.js';
 export * from './spatialize/parallel.js';
 export * from './spatialize/parallel-core.js';
+export * from './tile/writer.js';

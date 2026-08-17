@@ -973,7 +973,13 @@ tasks:
       - pnpm --filter @gu/pipeline test src/tile/writer.test.ts
     filesHint:
       - packages/pipeline/src/tile/writer.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-603
+    completedAt: 2026-08-16
+    riskNotes:
+      - "Retomada e stateless: HEAD por tile antes do PUT (S3 e a fonte de verdade); HEAD indisponivel -> PUT decide (idempotente por versao)"
+      - "Retry proprio e explicito com maxAttempts: 1 no S3Client — retry do SDK ficaria invisivel para log e teste; 4xx != 429 nao retenta"
+      - "Falha honesta (regra #6): run continua e lanca TileUploadError com as keys no fim — tile bom sobe mesmo com vizinho falhando"
 
   - id: GU-604
     agent: data-engineer
