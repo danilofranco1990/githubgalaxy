@@ -1,0 +1,33 @@
+=== demo: tile com magic corrompido (caso de uso central da ferramenta) ===
+[inspect-tile] inspecionando ./tmp/gu606-demo/bad-magic.bin
+tile: ./tmp/gu606-demo/bad-magic.bin
+header: magic 0xdeadbeef (....) | schema v2 | depth 0 | stars 1000 | reserved 0
+bbox: min [-2013,-2175,-332] max [1881,2440,279]
+erro de decode: magic 0xdeadbeef != 0x47554e49 — buffer nao e um tile
+anomalias: nao calculadas (decode falhou)
+
+=== demo: tile truncado no meio do corpo ===
+[inspect-tile] inspecionando ./tmp/gu606-demo/truncated.bin
+tile: ./tmp/gu606-demo/truncated.bin
+header: magic 0x47554e49 (INUG) | schema v2 | depth 0 | stars 1000 | reserved 0
+bbox: min [-2013,-2175,-332] max [1881,2440,279]
+erro de decode: buffer tem 1000 bytes, esperado 36040 para starCount 1000 (40 + 36N) — provavel truncamento
+anomalias: nao calculadas (decode falhou)
+
+=== demo: estrela fora da bbox (anomalia OUT_OF_BBOX) ===
+metricImpact: min 0 max 948 (u32)
+radius: min 0 max 291.25 (f32)
+galaxy: validado contra manifest (12 galaxias)
+anomalias: 1
+  OUT_OF_BBOX: 1 — devIds: [1] (todos os 1)
+
+=== demo: galaxyId 99 (anomalia GALAXY_UNKNOWN contra o manifest) ===
+metricImpact: min 0 max 948 (u32)
+radius: min 0 max 291.25 (f32)
+galaxy: validado contra manifest (12 galaxias)
+anomalias: 1
+  GALAXY_UNKNOWN: 1 — devIds: [1] (todos os 1) — galaxyIds: [99]
+
+=== demo: arquivo inexistente (exit 1) ===
+erro ao ler ./tmp/nao-existe.bin: arquivo ilegivel C:\Users\Danilo\Documents\Projetos\githubgalaxy\tmp\nao-existe.bin: ENOENT: no such file or directory, open 'C:\Users\Danilo\Documents\Projetos\githubgalaxy\tmp\nao-existe.bin'
+exit=0

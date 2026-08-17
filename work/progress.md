@@ -14,6 +14,15 @@ Formato:
 
 ---
 
+## GU-606 — CLI de inspecao de tiles
+**Data:** 2026-08-17 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-606/
+
+- `packages/pipeline/src/tile/inspect.ts` (L6-06): `pnpm pipeline inspect-tile <path|url> [--stars N] [--manifest <path|url>]` — header lido CRU com DataView antes do decode (tile corrompido ainda reporta magic/schemaVersion/depth/starCount/bbox reais — a riskNote da task: depurar tile corrompido sem editor), relatorio discriminado (`unreadable-header` | `decode-failed` com a mensagem do codec | `ok` com distribuicoes completas de color/brightness — zeros inclusos, regra 6 —, min/max de metricMass/metricRecent/metricImpact/radius), anomalias `POSITION_NAN` / `OUT_OF_BBOX` (tolerancia 1e-3 documentada) / `GALAXY_UNKNOWN` (validado contra o manifest, explicito ou derivado de `/tiles/{version}/...`; SEM manifest reporta honesto "nao validado"), devIds truncados em 20 com total contado. Arquivo local (relativo resolvido contra a raiz do monorepo) e URL com brotli. **40/40 testes** (incl. servidor HTTP local com/sem br) + cli.test 6/6; typecheck 5/5, lint 0; suite pipeline 751 passed. Verify oficial real (gen-synthetic 1000 estrelas -> inspect com/sem --stars/--manifest) exit 0. Demos de corrupcao: magic 0xdeadbeef e tile truncado reportam header cru + erro claro.
+- **Achado medido:** o undici do Node 22 descomprime `br` no fetch MAS mantem o header `content-encoding: br` — fallback por assinatura (`TILE_MAGIC` / `{`) distingue "ja descomprimido" de "brotli corrompido". Documentado para revalidar se o fetch mudar.
+- L6 completa: octree, fuzzing, writer, manifest/publish, build-universe e agora a ferramenta de debug de tiles em producao.
+
+---
+
 ## GU-605 — Comando build-universe orquestrando L3 a L6
 **Data:** 2026-08-17 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-605/
 
@@ -140,14 +149,14 @@ Formato:
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 6/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 2/4 | Dados |
-| L6 — Tiles | GU-601 a GU-606 | 5/6 | Dados |
+| L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
 | L8 — Motor 3D | GU-801 a GU-810 | 0/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **31/76** (+2 DEFERRED) | |
+| **Total** | | **32/76** (+2 DEFERRED) | |
 
 ## Gates
 

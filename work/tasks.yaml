@@ -1040,7 +1040,9 @@ tasks:
       - pnpm pipeline inspect-tile ./tmp/synthetic/tiles/0/0/0/0.bin
     filesHint:
       - packages/pipeline/src/tile/inspect.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-606
+    completedAt: 2026-08-17
     riskNotes:
       - "Sem essa ferramenta, depurar um tile corrompido em producao e as cegas (ADR-tiles: nao da para abrir um tile no editor)"
 

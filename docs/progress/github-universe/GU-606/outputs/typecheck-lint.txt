@@ -1,0 +1,18 @@
+=== pnpm -r typecheck (2026-08-17) ===
+packages/config typecheck$ tsc --noEmit
+packages/config typecheck: Done
+packages/schema typecheck$ tsc --noEmit
+packages/schema typecheck: Done
+packages/pipeline typecheck$ tsc --noEmit
+packages/universe typecheck$ tsc --noEmit
+packages/universe typecheck: Done
+packages/pipeline typecheck: Done
+apps/web typecheck$ tsc --noEmit
+apps/web typecheck: Done
+
+=== pnpm lint ===
+packages/config lint: Done
+packages/schema lint: Done
+packages/universe lint: Done
+packages/pipeline lint: Done
+apps/web lint: Done

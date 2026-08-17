@@ -1,0 +1,54 @@
+# GU-606 — Comandos executados (2026-08-17)
+
+## Implementacao e integracao
+- `packages/pipeline/src/tile/inspect.ts` — inspetor completo (header cru, stats, anomalias,
+  formatacao, arquivo local + URL brotli, manifest, parse de args, run)
+- `packages/pipeline/src/tile/inspect.test.ts` — 40 testes (unit + servidor HTTP local)
+- `packages/pipeline/src/cli.ts` — subcomando `inspect-tile` + re-exports + RangeError
+- `packages/pipeline/src/cli.test.ts` — re-export test do inspect-tile (padrao GU-605)
+- `packages/pipeline/src/index.ts` — `export * from './tile/inspect.js'`
+
+## Testes
+- `pnpm --filter @gu/pipeline typecheck` — 0 erros
+- `pnpm --filter @gu/pipeline test src/tile/inspect.test.ts` — 40/40 PASS
+- `pnpm --filter @gu/pipeline test src/cli.test.ts` — 6/6 PASS (verify oficial da task)
+- `pnpm --filter @gu/pipeline test` — 37/37 arquivos, 751 passed | 2 skipped
+  (skips: MinIO sem Docker, pre-existentes)
+
+## Verificacao estatica
+- `pnpm -r typecheck` — 5/5 pacotes, 0 erros (outputs/typecheck-lint.txt)
+- `pnpm lint` — 0 problemas (outputs/typecheck-lint.txt)
+
+## Verify oficial da task (CLI real, sem banco)
+- `pnpm --filter @gu/schema gen-synthetic --stars 1000 --out ./tmp/synthetic`
+  → universo sintetico: tiles/0/0/0/0.bin (36.040 bytes) + manifest.json (12 galaxias)
+- `pnpm pipeline inspect-tile ./tmp/synthetic/tiles/0/0/0/0.bin` → exit 0; header/stats/
+  bbox/distribuicoes/min-max; "nao validado (sem manifest)" (outputs/inspect-real-valid.txt)
+- `pnpm pipeline inspect-tile ./tmp/synthetic/tiles/0/0/0/0.bin --stars 3`
+  → tabela "estrelas (3 de 1000):" (outputs/inspect-real-valid.txt)
+- `pnpm pipeline inspect-tile ./tmp/synthetic/tiles/0/0/0/0.bin --stars 3 --manifest ./tmp/synthetic/manifest.json`
+  → "validado contra manifest (12 galaxias)" + nomes de galaxia na tabela
+  (outputs/inspect-real-valid.txt)
+
+## Demos (caso de uso central: tile corrompido)
+- Corrupcoes geradas por script sobre o tile sintetico (./tmp/gu606-demo/):
+  bad-magic.bin (0xDEADBEEF), truncated.bin (1000 bytes), out-of-bbox.bin (x=1e9),
+  unknown-galaxy.bin (galaxyId 99)
+- `pnpm pipeline inspect-tile ./tmp/gu606-demo/bad-magic.bin` → header cru real
+  (magic 0xdeadbeef (....)) + "erro de decode" claro, exit 0
+- `pnpm pipeline inspect-tile ./tmp/gu606-demo/truncated.bin` → "esperado 36040 para
+  starCount 1000 (40 + 36N) — provavel truncamento"
+- `pnpm pipeline inspect-tile ./tmp/gu606-demo/out-of-bbox.bin --manifest ./tmp/synthetic/manifest.json`
+  → anomalia OUT_OF_BBOX: 1 — devIds: [1]
+- `pnpm pipeline inspect-tile ./tmp/gu606-demo/unknown-galaxy.bin --manifest ./tmp/synthetic/manifest.json`
+  → anomalia GALAXY_UNKNOWN: 1 — devIds: [1] — galaxyIds: [99]
+- `pnpm pipeline inspect-tile ./tmp/nao-existe.bin` → "arquivo ilegivel ... ENOENT", exit 1
+  (outputs/inspect-real-corrupt.txt, inspect-exit-codes.txt)
+
+## URL do CDN (aceite #5; servidor HTTP local espelhando o layout de producao)
+- Servidor local em 127.0.0.1:8791 servindo `/tiles/v1/0/0/0/0.bin` e
+  `/universe/v1/manifest.json` com `content-encoding: br` (brotli real)
+- `pnpm pipeline inspect-tile http://127.0.0.1:8791/tiles/v1/0/0/0/0.bin --stars 2`
+  → tile descomprimido (undici Node 22 descomprime br e mantem o header — fallback por
+  assinatura), manifest DERIVADO automaticamente da URL, nomes de galaxia na tabela
+  (outputs/inspect-url.txt)

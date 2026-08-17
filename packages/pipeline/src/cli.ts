@@ -16,6 +16,7 @@
 //   pnpm pipeline classify-constellations [--page-size N] [--top-n N]
 //   pnpm pipeline apply-opt-out
 //   pnpm pipeline build-universe [--dry-run] [--threshold N]
+//   pnpm pipeline inspect-tile <path|url> [--stars N] [--manifest <path|url>]
 //
 // Decisoes:
 // * Subcomando obrigatorio ('ingest' | 'stats' | 'resolve-language' | 'coverage'): 'stats' mede o que o gate
@@ -125,8 +126,10 @@ import {
 } from './ingest/orchestrator.js';
 import { runBuildUniverse } from './build-universe.js';
 import { tileWriterConfigFromEnv } from './tile/writer.js';
+import { runInspectTile } from './tile/inspect.js';
 
 export { runBuildUniverse, parseBuildUniverseArgs } from './build-universe.js';
+export { runInspectTile, parseInspectTileArgs } from './tile/inspect.js';
 export type WindowSpec = '24h' | '30d' | 'full';
 
 export interface ParsedIngestArgs {
@@ -428,10 +431,14 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'inspect-tile') {
+    await runInspectTile(argv.slice(1));
+    return;
+  }
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies' | 'spatialize-stars' | 'build-universe')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies' | 'spatialize-stars' | 'build-universe' | 'inspect-tile')`,
     );
   }
   const args = parseIngestArgs(argv);

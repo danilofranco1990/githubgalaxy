@@ -33,4 +33,5 @@ export * from './spatialize/parallel.js';
 export * from './spatialize/parallel-core.js';
 export * from './tile/writer.js';
 export * from './tile/publish.js';
+export * from './tile/inspect.js';
 export * from './build-universe.js';
