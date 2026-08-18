@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS events_raw
     created_at         DateTime CODEC(DoubleDelta, ZSTD),
     push_distinct_size UInt16,
     push_size          UInt16,
-    ref                String CODEC(ZSTD)
+    ref                String CODEC(ZSTD),
+    action             LowCardinality(String) CODEC(ZSTD)
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMM(created_at)

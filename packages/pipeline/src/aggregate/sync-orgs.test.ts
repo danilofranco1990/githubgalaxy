@@ -282,6 +282,7 @@ function memberEvent(
     push_distinct_size: 0,
     push_size: 0,
     ref: '',
+    action: '',
   };
 }
 

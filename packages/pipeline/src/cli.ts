@@ -15,6 +15,8 @@
 //                                   [--blocklist a,b,c]
 //   pnpm pipeline classify-constellations [--page-size N] [--top-n N]
 //   pnpm pipeline apply-opt-out
+//   pnpm pipeline sync-moons [--page-size N]
+//   pnpm pipeline build-dev-shards [--version AAAA-MM-DDTHH:mm:ss.sssZ] [--out <dir>]
 //   pnpm pipeline build-universe [--dry-run] [--threshold N]
 //   pnpm pipeline inspect-tile <path|url> [--stars N] [--manifest <path|url>]
 //
@@ -125,8 +127,14 @@ import {
   type ProgressUpdate,
 } from './ingest/orchestrator.js';
 import { runBuildUniverse } from './build-universe.js';
-import { tileWriterConfigFromEnv } from './tile/writer.js';
+import { tileWriterConfigFromEnv, type TileWriterS3Options } from './tile/writer.js';
 import { runInspectTile } from './tile/inspect.js';
+import { syncMoons } from './aggregate/sync-moons.js';
+import {
+  buildDevShards,
+  formatDevShardsReport,
+  type BuildDevShardsResult,
+} from './publish/dev-shards.js';
 
 export { runBuildUniverse, parseBuildUniverseArgs } from './build-universe.js';
 export { runInspectTile, parseInspectTileArgs } from './tile/inspect.js';
@@ -364,6 +372,20 @@ async function runCli(argv: readonly string[]): Promise<void> {
     await runSyncUniverse(argv.slice(1));
     return;
   }
+  if (subcommand === 'sync-moons') {
+    await runSyncMoonsCli(argv.slice(1), {
+      clickhouse: createClient(clickhouseConfigFromEnv()),
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+    });
+    return;
+  }
+  if (subcommand === 'build-dev-shards') {
+    await runBuildDevShardsCli(argv.slice(1), {
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+      s3: tileWriterConfigFromEnv(),
+    });
+    return;
+  }
   if (subcommand === 'reconcile') {
     await runReconcileCli(argv.slice(1), {
       clickhouse: createClient(clickhouseConfigFromEnv()),
@@ -438,7 +460,7 @@ async function runCli(argv: readonly string[]): Promise<void> {
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies' | 'spatialize-stars' | 'build-universe' | 'inspect-tile')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'sync-moons' | 'build-dev-shards' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies' | 'spatialize-stars' | 'build-universe' | 'inspect-tile')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -751,10 +773,12 @@ async function runSyncDevs(argv: readonly string[]): Promise<void> {
 }
 
 /**
- * Sync L3 de repos, orgs e metricas mensais (GU-304). RODA EM ORDEM:
- * orgs -> repos -> metrics — o sync de repos resolve owner por login em devs
- * (orgs entram em devs por este sync; 'sync-devs' do GU-303 roda antes para
- * os devs de pessoa existirem).
+ * Sync L3 de repos, orgs e metricas mensais (GU-304) + luas (GU-701). RODA EM
+ * ORDEM: orgs -> repos -> moons -> metrics — o sync de repos resolve owner por
+ * login em devs (orgs entram em devs por este sync; 'sync-devs' do GU-303 roda
+ * antes para os devs de pessoa existirem); o sync-moons atualiza
+ * repos.issues_open/prs_open a partir de mv_repo_moons (DEPOIS de repos criar
+ * os planetas; antes das metricas, que nao dependem das luas).
  */
 async function runSyncUniverse(argv: readonly string[]): Promise<void> {
   const args = parseSyncDevsArgs(argv);
@@ -774,6 +798,15 @@ async function runSyncUniverse(argv: readonly string[]): Promise<void> {
         `${repos.atualizados} atualizados, ${repos.unresolved} unresolved ` +
         `(${repos.elapsedMs}ms)`,
     );
+    // GU-701: luas dos planetas (issues/PRs abertos) — DEPOIS do sync-repos,
+    // que cria os planetas a partir de mv_repo_stars (sem Watch/ForkEvent, o
+    // UPDATE do sync-moons nao acha linha e conta em unresolved).
+    const moons = await syncMoons({ clickhouse, pool, log: (m) => log(`moons: ${m}`) });
+    log(
+      `moons concluido: ${moons.lidos} lidos, ${moons.atualizados} atualizados, ` +
+        `${moons.unresolved} unresolved, ${moons.clamps} clamps de delta negativo ` +
+        `(${moons.elapsedMs}ms)`,
+    );
     const metrics = await syncMetrics({ clickhouse, pool, log: (m) => log(`metrics: ${m}`) });
     log(
       `metrics concluido: ${metrics.lidos} lidos, ${metrics.inseridos} inseridos, ` +
@@ -786,6 +819,157 @@ async function runSyncUniverse(argv: readonly string[]): Promise<void> {
   } finally {
     await pool.end();
     clickhouse.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-701: sync-moons (luas dos planetas — L7)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dependencias injetaveis do CLI de luas: `clickhouse`/`pool` fakes nos
+ * testes do caminho inteiro (mesmo contrato do reconcile).
+ */
+export interface RunSyncMoonsDeps {
+  clickhouse: ClickHouseClient;
+  pool: Pool;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/**
+ * Sync das luas dos planetas (GU-701): le mv_repo_moons (ClickHouse), computa
+ * o delta de issues/PRs abertos NO TS (regra #2) e atualiza
+ * repos.issues_open/prs_open por pagina (convergente, sem stage). Clamp de
+ * delta negativo e log ALTO + contagem — nunca silencioso. Roda dentro do
+ * sync-universe (orgs -> repos -> moons -> metrics); standalone para re-runs.
+ */
+export async function runSyncMoonsCli(argv: readonly string[], deps: RunSyncMoonsDeps): Promise<void> {
+  const args = parseSyncDevsArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[sync-moons] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { clickhouse, pool } = deps;
+  try {
+    log(`iniciando (page-size ${args.pageSize})`);
+    let result;
+    try {
+      result = await syncMoons({ clickhouse, pool, pageSize: args.pageSize, log });
+    } catch (error) {
+      log(`falha ao sincronizar luas: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(
+      `sync de luas concluido: ${result.lidos} lidos, ${result.atualizados} atualizados, ` +
+        `${result.unresolved} unresolved, ${result.clamps} clamps de delta negativo ` +
+        `(anomalia de janela parcial — GH Archive comeca em 2011-02-12; janela local e parcial ` +
+        `enquanto o gate GU-108 nao liberar o backfill completo)`,
+    );
+  } finally {
+    await pool.end();
+    clickhouse.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-701: build-dev-shards (shards de detalhe — L7-01)
+// ---------------------------------------------------------------------------
+
+/** Args parseados do build-dev-shards. */
+export interface ParsedBuildDevShardsArgs {
+  /** Versao do path (`devs/{version}/`). Default: instante do build (ISO). */
+  version: string;
+  /** Grava os MESMOS bytes brotli em disco (sem S3) — testes/inspecao. */
+  outDir?: string;
+}
+
+/**
+ * Parse puro do build-dev-shards: `--version` (ISO com Z obrigatorio) e
+ * `--out <dir>` (grava brotli em disco em vez de subir ao S3). Sem `--out` o
+ * default e upload via S3 (tileWriterConfigFromEnv). Desconhecido -> RangeError.
+ */
+export function parseBuildDevShardsArgs(argv: readonly string[]): ParsedBuildDevShardsArgs {
+  const args: ParsedBuildDevShardsArgs = { version: new Date().toISOString() };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--version': {
+        if (value === undefined || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
+          throw new RangeError(
+            `--version deve ser ISO 8601 UTC com milissegundos (ex.: 2026-08-18T12:00:00.000Z), recebido: ${JSON.stringify(value)}`,
+          );
+        }
+        args.version = value;
+        i += 1;
+        break;
+      }
+      case '--out': {
+        if (value === undefined || value.trim() === '') {
+          throw new RangeError('--out exige um diretorio');
+        }
+        args.outDir = value;
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+/**
+ * Dependencias injetaveis do CLI de shards (mesmo contrato dos demais runs).
+ */
+export interface RunBuildDevShardsDeps {
+  pool: Pool;
+  s3?: TileWriterS3Options;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/**
+ * Constroi e publica os shards de detalhe (GU-701, L7-01): keyset sobre a
+ * fatia limpa (in_universe=true, opt-out ja aplicado por GU-404), 3 queries
+ * por shard (planetas com luas, orgs, historico), validacao Zod na fronteira,
+ * brotli q11 + Cache-Control immutable (mesmo padrao dos tiles). Sem `--out`,
+ * sobe ao S3 com retry/backoff explicito; `--out` grava os MESMOS bytes em
+ * disco (testes e inspecao).
+ */
+export async function runBuildDevShardsCli(
+  argv: readonly string[],
+  deps: RunBuildDevShardsDeps,
+): Promise<void> {
+  const args = parseBuildDevShardsArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[build-dev-shards] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { pool } = deps;
+  try {
+    log(
+      `iniciando (version ${args.version}${args.outDir !== undefined ? `, --out ${args.outDir}` : ', upload S3'})`,
+    );
+    let result: BuildDevShardsResult;
+    try {
+      result = await buildDevShards({
+        pool,
+        s3: deps.s3,
+        outDir: args.outDir,
+        version: args.version,
+        log,
+      });
+    } catch (error) {
+      log(`falha ao construir shards: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatDevShardsReport(result));
+  } finally {
+    await pool.end();
   }
 }
 

@@ -144,6 +144,7 @@ describe('parseEventLine — shape e conversoes', () => {
       push_distinct_size: 2,
       push_size: 3,
       ref: 'refs/heads/master',
+      action: '',
     });
   });
 
@@ -201,6 +202,51 @@ describe('parseEventLine — shape e conversoes', () => {
   it('id numerico em JSON (nao string) tambem e aceito', () => {
     const { row } = expectEvent(eventLine({ id: 12345 }));
     expect(row.event_id).toBe(12345);
+  });
+});
+
+describe('parseEventLine — action (GU-701)', () => {
+  it('IssuesEvent opened/closed carregam action', () => {
+    const opened = expectEvent(
+      eventLine({ type: 'IssuesEvent', payload: { action: 'opened', ref: '' } }),
+    );
+    expect(opened.row.action).toBe('opened');
+    const closed = expectEvent(
+      eventLine({ type: 'IssuesEvent', payload: { action: 'closed' } }),
+    );
+    expect(closed.row.action).toBe('closed');
+  });
+
+  it('PullRequestEvent merged/reopened carregam action', () => {
+    const merged = expectEvent(
+      eventLine({ type: 'PullRequestEvent', payload: { action: 'merged' } }),
+    );
+    expect(merged.row.action).toBe('merged');
+    const reopened = expectEvent(
+      eventLine({ type: 'PullRequestEvent', payload: { action: 'reopened' } }),
+    );
+    expect(reopened.row.action).toBe('reopened');
+  });
+
+  it('PushEvent com payload.action presente fica com action vazia (so issues/PR carregam)', () => {
+    // O payload de PushEvent nao tem action; se um dia tiver, nao pode contar
+    // na MV de luas — o filtro da MV e por event_type, mas o parser ja isola.
+    const { row } = expectEvent(
+      eventLine({ payload: { action: 'started', ref: 'refs/heads/main' } }),
+    );
+    expect(row.action).toBe('');
+  });
+
+  it('IssuesEvent sem payload.action (evento antigo) -> action vazia, sem malformed', () => {
+    const { row } = expectEvent(
+      eventLine({ type: 'IssuesEvent', payload: { ref: '' } }),
+    );
+    expect(row.action).toBe('');
+  });
+
+  it('payload null -> action vazia', () => {
+    const { row } = expectEvent(eventLine({ type: 'IssuesEvent', payload: null }));
+    expect(row.action).toBe('');
   });
 });
 

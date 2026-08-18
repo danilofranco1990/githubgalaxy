@@ -1,0 +1,16 @@
+Scope: 5 of 6 workspace projects
+packages/schema test$ vitest run
+packages/schema test:  RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/schema
+packages/schema test:  Test Files  7 passed (7)
+packages/schema test:       Tests  327 passed (327)
+packages/schema test:    Start at  01:15:27
+packages/schema test:    Duration  12.25s (transform 625ms, setup 0ms, import 1.29s, tests 15.50s, environment 1ms)
+packages/schema test: Done
+packages/pipeline test$ vitest run
+packages/pipeline test:  RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/pipeline
+packages/pipeline test:  Test Files  39 passed (39)
+packages/pipeline test:       Tests  791 passed | 2 skipped (793)
+packages/pipeline test:    Start at  01:15:40
+packages/pipeline test:    Duration  35.30s (transform 7.97s, setup 0ms, import 39.01s, tests 258.42s, environment 9ms)
+packages/pipeline test: Done
+exit: 0

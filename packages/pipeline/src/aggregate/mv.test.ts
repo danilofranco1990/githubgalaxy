@@ -24,11 +24,14 @@ import { upsertCheckpoint } from '../ingest/checkpoint.js';
 import { clickhouseConfigFromEnv, hourTarget, loadHourFile } from '../ingest/loader.js';
 import type { EventRow } from '../ingest/parser.js';
 import {
+  chunkCompensationIds,
   compensateRepairedHour,
+  COMPENSATION_IDS_BUDGET_BYTES,
   monthKey,
   MV_DEV_COMMITS_MONTHLY,
   MV_DEV_LANGUAGE_MONTHLY,
   MV_REPO_COMMITS_MONTHLY,
+  MV_REPO_MOONS,
   MV_REPO_STARS,
   REPAIRABLE_MVS,
 } from './mv.js';
@@ -39,6 +42,7 @@ const MV_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/mv_dev_commits_monthly.sql
 const MV_LANGUAGE_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/mv_dev_language_monthly.sql');
 const MV_STARS_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/mv_repo_stars.sql');
 const MV_REPO_COMMITS_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/mv_repo_commits_monthly.sql');
+const MV_REPO_MOONS_SQL_PATH = join(REPO_ROOT, 'infra/clickhouse/mv_repo_moons.sql');
 
 // Banco proprio para este arquivo (padrao dos testes de integracao de L1):
 // o vitest roda arquivos em paralelo e os outros usam nomes compartilhados.
@@ -261,7 +265,7 @@ describe('compensateRepairedHour — unit (client fake)', () => {
     expect(fake.commandParams[1]).toEqual({ ids: [50, 60], month: 202607 });
   });
 
-  it('todas as MVs: 8 comandos na ordem de REPAIRABLE_MVS, params por MV', async () => {
+  it('todas as MVs: 10 comandos na ordem de REPAIRABLE_MVS, params por MV', async () => {
     const fake = new FakeClickHouse();
     fake.existingTables = [...REPAIRABLE_MVS];
     fake.keysInHour = { actor_id: [101], repo_id: [50] };
@@ -276,10 +280,11 @@ describe('compensateRepairedHour — unit (client fake)', () => {
         [MV_DEV_LANGUAGE_MONTHLY]: 1,
         [MV_REPO_STARS]: 1,
         [MV_REPO_COMMITS_MONTHLY]: 1,
+        [MV_REPO_MOONS]: 1,
       },
       mvsFound: [...REPAIRABLE_MVS],
     });
-    expect(fake.commands).toHaveLength(8);
+    expect(fake.commands).toHaveLength(10);
     expect(fake.commandParams).toEqual([
       { ids: [101], month: 202607 },
       { ids: [101], month: 202607 },
@@ -289,10 +294,12 @@ describe('compensateRepairedHour — unit (client fake)', () => {
       { ids: [50] },
       { ids: [50], month: 202607 },
       { ids: [50], month: 202607 },
+      { ids: [50] },
+      { ids: [50] },
     ]);
   });
 
-  it('hora sem push (so Watch/Fork): stars e repo_commits compensadas, commits e language inalteradas', async () => {
+  it('hora sem push (so Watch/Fork): stars, repo_commits e moons compensadas, commits e language inalteradas', async () => {
     const fake = new FakeClickHouse();
     fake.existingTables = [...REPAIRABLE_MVS];
     fake.keysInHour = { actor_id: [], repo_id: [50] };
@@ -308,18 +315,97 @@ describe('compensateRepairedHour — unit (client fake)', () => {
         [MV_DEV_LANGUAGE_MONTHLY]: 0,
         [MV_REPO_STARS]: 1,
         [MV_REPO_COMMITS_MONTHLY]: 1,
+        [MV_REPO_MOONS]: 1,
       },
       mvsFound: [...REPAIRABLE_MVS],
     });
     // repo_commits compensa pela chave da hora (repo 50) mesmo sem PushEvent
     // na hora: o DELETE apaga o grupo (repo, month) e o re-INSERT recompoe o
-    // MES INTEIRO de events_raw (so PushEvent) — idempotente.
-    expect(fake.commands).toHaveLength(4);
+    // MES INTEIRO de events_raw (so PushEvent) — idempotente. moons faz o
+    // MESMO com o repo inteiro (sem dimensao de mes, como stars): o DELETE
+    // apaga as linhas do repo e o re-INSERT recompoe a HISTORIA inteira.
+    expect(fake.commands).toHaveLength(6);
     expect(fake.commands[0]).toContain(`ALTER TABLE ${MV_REPO_STARS} DELETE`);
     expect(fake.commandParams[0]).toEqual({ ids: [50] });
     expect(fake.commands[2]).toContain(`ALTER TABLE ${MV_REPO_COMMITS_MONTHLY} DELETE`);
     expect(fake.commandParams[2]).toEqual({ ids: [50], month: 202607 });
+    expect(fake.commands[4]).toContain(`ALTER TABLE ${MV_REPO_MOONS} DELETE`);
+    expect(fake.commandParams[4]).toEqual({ ids: [50] });
+    expect(fake.commands[5]).toContain(`INSERT INTO ${MV_REPO_MOONS}`);
+    expect(fake.commandParams[5]).toEqual({ ids: [50] });
     expect(logged.some((m) => m.includes('sem eventos de push'))).toBe(true);
+  });
+
+  it('hora real (~30k ids): comandos em chunks com param sob o orcamento (regressao Field value too long)', async () => {
+    const fake = new FakeClickHouse();
+    fake.existingTables = [MV_DEV_COMMITS_MONTHLY];
+    // Magnitude realista de ids do GitHub (10 digitos): hora 2026-08-02 14:00
+    // UTC tem 23095 actors; 23095 x 11 bytes ~= 254 KB > 128 KB (default de
+    // http_max_field_value_size no 24.8).
+    const actorIds = Array.from({ length: 23095 }, (_, i) => 2_100_000_000 + i);
+    fake.keysInHour = { actor_id: actorIds, repo_id: [] };
+    const result = await compensateRepairedHour(
+      fake as unknown as ClickHouseClient,
+      TEST_HOUR,
+      silentLog(),
+    );
+    expect(result.groupsByMv[MV_DEV_COMMITS_MONTHLY]).toBe(23095);
+    expect(fake.commands.length).toBeGreaterThanOrEqual(4);
+    expect(fake.commands.length % 2).toBe(0);
+    for (let i = 0; i < fake.commands.length; i += 2) {
+      expect(fake.commands[i]).toContain(`ALTER TABLE ${MV_DEV_COMMITS_MONTHLY} DELETE`);
+      expect(fake.commands[i + 1]).toContain(`INSERT INTO ${MV_DEV_COMMITS_MONTHLY}`);
+      const ids = fake.commandParams[i]!.ids as number[];
+      const idsJson = JSON.stringify(ids);
+      // Folga para o percent-encoding de [ , ] do clickhouse-js na URL.
+      expect(idsJson.length).toBeLessThanOrEqual(COMPENSATION_IDS_BUDGET_BYTES);
+      expect(fake.commandParams[i]).toEqual(fake.commandParams[i + 1]);
+      expect(fake.commandParams[i]!.month).toBe(202607);
+    }
+    const totalIds = fake.commandParams.reduce(
+      (acc, p, i) => acc + (i % 2 === 1 ? (p.ids as number[]).length : 0),
+      0,
+    );
+    expect(totalIds).toBe(23095);
+  });
+});
+
+describe('chunkCompensationIds — divisao por orcamento de bytes', () => {
+  it('ids pequenos cabem em um chunk (vazio -> vazio)', () => {
+    expect(chunkCompensationIds([])).toEqual([]);
+    expect(chunkCompensationIds([1, 2, 3])).toEqual([[1, 2, 3]]);
+    expect(chunkCompensationIds([1, 2, 3], 1024)).toEqual([[1, 2, 3]]);
+  });
+
+  it('chunk fecha no meio quando o custo passa do orcamento', () => {
+    // Cada id custa 2 bytes (1 digito + virgula); orcamento 9 => 4 ids por chunk.
+    expect(chunkCompensationIds([1, 2, 3, 4, 5, 6, 7], 9)).toEqual([
+      [1, 2, 3, 4],
+      [5, 6, 7],
+    ]);
+  });
+
+  it('nenhum chunk tem JSON (na representacao da URL) acima do orcamento', () => {
+    const ids = Array.from({ length: 100_000 }, (_, i) => 2_100_000_000 + i);
+    const chunks = chunkCompensationIds(ids, 64 * 1024);
+    expect(chunks.length).toBeGreaterThan(10);
+    for (const chunk of chunks) {
+      const json = `[${chunk.join(',')}]`;
+      expect(json.length).toBeLessThanOrEqual(64 * 1024);
+    }
+    const flattened = chunks.flat();
+    expect(flattened).toEqual(ids);
+  });
+
+  it('id unico maior que o orcamento vira chunk proprio (nunca quebra em vao)', () => {
+    const big = 9_999_999_999;
+    expect(chunkCompensationIds([big], 4)).toEqual([[big]]);
+    expect(chunkCompensationIds([1, big, 2], 4)).toEqual([[1], [big], [2]]);
+  });
+
+  it('orcamento invalido: RangeError', () => {
+    expect(() => chunkCompensationIds([1], 0)).toThrow(RangeError);
+    expect(() => chunkCompensationIds([1], 1.5)).toThrow(RangeError);
   });
 });
 
@@ -529,6 +615,7 @@ function eventRow(
     push_distinct_size: distinct,
     push_size: distinct,
     ref: 'refs/heads/main',
+    action: '',
   };
 }
 
@@ -592,6 +679,7 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
     const mvLanguageSql = await readFile(MV_LANGUAGE_SQL_PATH, 'utf8');
     const mvStarsSql = await readFile(MV_STARS_SQL_PATH, 'utf8');
     const mvRepoCommitsSql = await readFile(MV_REPO_COMMITS_SQL_PATH, 'utf8');
+    const mvRepoMoonsSql = await readFile(MV_REPO_MOONS_SQL_PATH, 'utf8');
     const admin = createClient(clickhouseConfigFromEnv());
     await admin.command({ query: 'DROP DATABASE IF EXISTS universe_test_mv' });
     await admin.command({ query: 'CREATE DATABASE universe_test_mv' });
@@ -603,6 +691,7 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
     await ch.command({ query: mvLanguageSql });
     await ch.command({ query: mvStarsSql });
     await ch.command({ query: mvRepoCommitsSql });
+    await ch.command({ query: mvRepoMoonsSql });
 
     tempDir = await mkdtemp(join(tmpdir(), 'gu-105-'));
   }, LONG_TIMEOUT_MS);
@@ -726,14 +815,15 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
       // Compensacao: apaga os grupos afetados e re-insere o agregado real.
       const logged: string[] = [];
       const result = await compensateRepairedHour(ch, hourOfEvent1, (m) => logged.push(m));
-      // A hora 2026-06-10-10 tem o actor 101 (push) e o repo 1 — as quatro
-      // MVs existem no banco de teste, entao as quatro sao tocadas.
+      // A hora 2026-06-10-10 tem o actor 101 (push) e o repo 1 — as cinco
+      // MVs existem no banco de teste, entao as cinco sao tocadas.
       expect(result).toEqual({
         groupsByMv: {
           [MV_DEV_COMMITS_MONTHLY]: 1,
           [MV_DEV_LANGUAGE_MONTHLY]: 1,
           [MV_REPO_STARS]: 1,
           [MV_REPO_COMMITS_MONTHLY]: 1,
+          [MV_REPO_MOONS]: 1,
         },
         mvsFound: [...REPAIRABLE_MVS],
       });
@@ -997,7 +1087,7 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
         starsOracleBefore.find((r) => r.repo_id === 10)?.stars,
       );
 
-      // Compensacao: recompoe os grupos da hora nas quatro MVs presentes.
+      // Compensacao: recompoe os grupos da hora nas cinco MVs presentes.
       const logged: string[] = [];
       const result = await compensateRepairedHour(
         ch,
@@ -1012,6 +1102,7 @@ describe.skipIf(!localServicesAvailable)('MVs derivadas de events_raw — integr
           [MV_DEV_LANGUAGE_MONTHLY]: 1,
           [MV_REPO_STARS]: 1,
           [MV_REPO_COMMITS_MONTHLY]: 1,
+          [MV_REPO_MOONS]: 1,
         },
         mvsFound: [...REPAIRABLE_MVS],
       });

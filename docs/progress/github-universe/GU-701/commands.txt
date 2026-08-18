@@ -1,0 +1,37 @@
+# GU-701 — Comandos executados (2026-08-18)
+
+## DDL no ClickHouse local (stack real)
+- `docker exec universe-clickhouse clickhouse-client --query "ALTER TABLE events_raw ADD COLUMN IF NOT EXISTS action LowCardinality(String) CODEC(ZSTD)"`
+  → DESCRIBE confirma: `action LowCardinality(String) ZSTD(1)` (outputs/ch-action-hour.txt)
+- `docker exec -i universe-clickhouse clickhouse-client --multiquery < infra/clickhouse/mv_repo_moons.sql`
+  → MV `mv_repo_moons` criada
+- `PGPORT=5434 pnpm --filter @gu/pipeline migrate:up` → "2 applied, 13 skipped" (014, 015)
+  → migration `015_repo_moons.sql` aplicada no Postgres local
+
+## Reparo de hora real (descobriu o bug "Field value too long")
+- `PGPORT=5434 pnpm --filter @gu/pipeline exec tsx scripts/reingest-window.ts --from 2026-08-02 --to 2026-08-02`
+  → hora 2026-08-02-14: reparo falhava com `Poco::Exception ... HTML Form Exception: Field value too long (version 24.8.14.39)`
+  → causa: `http_max_field_value_size` default do 24.8 = 131072 B; hora real tem 30357 repos / 23095 actors (~254-334 KB percent-encoded)
+- Repro direto: `scripts/tmp-compensate-check.ts` (temp, apagado ao final) chamando `compensateRepairedHour` na hora real
+- Fix: `chunkCompensationIds` + `runChunkedCompensation` em `packages/pipeline/src/aggregate/mv.ts` (orcamento 64 KB JSON por command)
+- Apos o fix, o reparo completa: "1 horas carregadas, 167680 linhas inseridas, duracao=13.8s" — compensacao das 5 MVs OK
+- `docker exec universe-clickhouse clickhouse-client --query "SELECT count(), countIf(action != '') FROM events_raw WHERE toStartOfHour(created_at) = toDateTime('2026-08-02 14:00:00','UTC')"` → `167680  179`
+  (179 = 126 PullRequestEvent + 53 IssuesEvent; PushEvent nao tem action — esperado)
+- `docker exec universe-clickhouse clickhouse-client --query "SELECT count() FROM mv_repo_moons"` → `127`
+
+## Testes e verificacao estatica
+- `pnpm --filter @gu/pipeline test src/publish/dev-shards.test.ts` — 18/18 PASS (verify oficial, outputs/verify-dev-shards.txt)
+- `pnpm --filter @gu/pipeline test src/aggregate/mv.test.ts` — 25/25 PASS (inclui regressao de chunking e unit do chunkCompensationIds)
+- `pnpm --filter @gu/pipeline test src/aggregate/sync-moons.test.ts` — 11/11 PASS
+- `pnpm -r test` — schema 327/327, pipeline 39 arquivos 791 passed | 2 skipped (outputs/full-suite.txt)
+- `pnpm -r typecheck` — 5/5 pacotes, exit 0 (outputs/typecheck.txt)
+- `pnpm lint` — limpo, exit 0 (outputs/lint.txt)
+- Flakiness conhecida: loader.test.ts "erro no meio do arquivo" falha sob carga em paralelo, passa isolado (--maxWorkers=1) — documentada no CLAUDE.md
+
+## Stack real (CLI)
+- `PGPORT=5434 pnpm --filter @gu/pipeline cli sync-moons`
+  → 127 lidos, 0 atualizados, 127 unresolved, 53 clamps de delta negativo (janela parcial, honesto) (outputs/sync-moons-real.txt)
+- `PGPORT=5434 pnpm --filter @gu/pipeline cli build-dev-shards --version 2026-08-18T00:00:00.000Z --out C:/Users/Danilo/AppData/Local/Temp/opencode/dev-shards-out`
+  → 359 devs em 4096 shards (6857ms); 248 excluidos (in_universe=false, contados); 346 shards escritos;
+    brotli min 181 / max 388 / media 194 B (criterio #6: < 409600 B) (outputs/build-shards-real.txt)
+- Inspecao do shard 4053: brotli 190 B -> 366 B JSON; campos do contrato presentes (outputs/shard-inspect.txt)

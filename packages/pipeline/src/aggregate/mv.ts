@@ -6,6 +6,8 @@
 //   mv_repo_stars            — stars/forks por repo_id
 //   mv_repo_commits_monthly  — commits/pushes por (repo_id, month) — a fila
 //                              de resolucao de linguagem (GU-201)
+//   mv_repo_moons            — issues/PRs brutos por repo_id (GU-701; o delta
+//                              de abertos vive no TS do sync-moons)
 //
 // As MVs sao incrementais: cada INSERT em events_raw dispara o bloco agregado
 // dos grupos tocados. Elas NAO enxergam DELETE leve — medido no ClickHouse
@@ -34,6 +36,12 @@
 // MV ganharia uma linha que a MV nunca produziria (medido: actor so com
 // WatchEvents gerava (actor, month, commits=0) na MV de commits). O DELETE
 // apaga e o re-INSERT devolve exatamente o que a definicao da MV computaria.
+//
+// Os ids afetados sao enviados por query_param ({ids:Array(UInt32)}), e o
+// limite de campo HTTP do ClickHouse 24.8 (http_max_field_value_size, default
+// 131072 B) estoura com uma hora real (~30 mil ids ~= 300 KB percent-encoded —
+// medido em 2026-08-02 14:00 UTC: "Field value too long"). DELETE + re-INSERT
+// rodam em chunks com orcamento proprio de bytes, independente de config.
 
 import type { ClickHouseClient } from '@clickhouse/client';
 import { formatUtcDateTime } from '../ingest/parser.js';
@@ -50,6 +58,12 @@ export const MV_REPO_STARS = 'mv_repo_stars';
  * varrer events_raw, e a compensacao do reparo a mantem consistente.
  */
 export const MV_REPO_COMMITS_MONTHLY = 'mv_repo_commits_monthly';
+/**
+ * Nome da MV de contagens brutas de issues/PRs por repo (GU-701): o delta de
+ * abertos (issues_open/prs_open em repos, migration 015) e computado no TS do
+ * sync-moons — o SQL so agrega countIf por (event_type, action), regra #2.
+ */
+export const MV_REPO_MOONS = 'mv_repo_moons';
 
 /** Todas as MVs derivadas de events_raw que o reparo de hora deve recompor. */
 export const REPAIRABLE_MVS: readonly string[] = [
@@ -57,6 +71,7 @@ export const REPAIRABLE_MVS: readonly string[] = [
   MV_DEV_LANGUAGE_MONTHLY,
   MV_REPO_STARS,
   MV_REPO_COMMITS_MONTHLY,
+  MV_REPO_MOONS,
 ];
 
 export interface MvCompensationResult {
@@ -69,6 +84,73 @@ export interface MvCompensationResult {
 /** Chave de mes no formato toYYYYMM do ClickHouse (ex.: 2025-06 -> 202506). */
 export function monthKey(date: Date): number {
   return date.getUTCFullYear() * 100 + (date.getUTCMonth() + 1);
+}
+
+/**
+ * Orcamento (bytes) do JSON do array de ids por command da compensacao.
+ * O default de http_max_field_value_size no ClickHouse 24.8 e 131072 B; o
+ * percent-encoding de '[', ',' e ']' estica o JSON em ~1.35x, e a folga do
+ * orcamento garante o parametro sob o limite sem depender de config do servidor.
+ */
+export const COMPENSATION_IDS_BUDGET_BYTES = 64 * 1024;
+
+/**
+ * Divide ids em chunks cujo JSON (formatado como o clickhouse-js envia) fica
+ * dentro do orcamento. Id unico maior que o orcamento vira chunk proprio
+ * (acima do limite de qualquer forma, mas o command nao e emitido em vao).
+ */
+export function chunkCompensationIds(
+  ids: readonly number[],
+  budgetBytes: number = COMPENSATION_IDS_BUDGET_BYTES,
+): readonly (readonly number[])[] {
+  if (!Number.isInteger(budgetBytes) || budgetBytes < 1) {
+    throw new RangeError(`budgetBytes invalido: ${budgetBytes}`);
+  }
+  if (ids.length === 0) {
+    return [];
+  }
+  const chunks: number[][] = [];
+  let current: number[] = [];
+  let remaining = budgetBytes;
+  for (const id of ids) {
+    // JSON `[a,b]`: cada id custa digitos + virgula (+2 dos colchetes).
+    const cost = String(id).length + 1;
+    if (current.length > 0 && cost > remaining) {
+      chunks.push(current);
+      current = [];
+      remaining = budgetBytes;
+    }
+    current.push(id);
+    remaining -= cost;
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+/**
+ * DELETE + re-INSERT da compensacao em chunks: hora real tem ~30 mil ids e um
+ * unico command estouraria http_max_field_value_size. O SQL (com o placeholder
+ * {ids:Array(UInt32)}) e reenviado por chunk com os params proprios.
+ */
+async function runChunkedCompensation(
+  clickhouse: ClickHouseClient,
+  deleteSql: string,
+  insertSql: string,
+  ids: readonly number[],
+  paramsFor: (chunk: readonly number[]) => Record<string, unknown>,
+): Promise<void> {
+  for (const chunk of chunkCompensationIds(ids)) {
+    await clickhouse.command({
+      query: deleteSql,
+      query_params: paramsFor(chunk),
+    });
+    await clickhouse.command({
+      query: insertSql,
+      query_params: paramsFor(chunk),
+    });
+  }
 }
 
 /**
@@ -133,24 +215,21 @@ async function compensateOneMv(
         log(`hora ${hourStart}: sem eventos de push na hora — ${mv} inalterada`);
         return 0;
       }
-      await clickhouse.command({
-        query:
-          `ALTER TABLE ${mv} DELETE ` +
+      await runChunkedCompensation(
+        clickhouse,
+        `ALTER TABLE ${mv} DELETE ` +
           `WHERE actor_id IN ({ids:Array(UInt32)}) AND month = {month:UInt32} ` +
           `SETTINGS mutations_sync = 2`,
-        query_params: { ids: actorIds, month },
-      });
-      await clickhouse.command({
-        query:
-          `INSERT INTO ${mv} ` +
+        `INSERT INTO ${mv} ` +
           `SELECT actor_id, toYYYYMM(created_at) AS month, ` +
           `sum(push_distinct_size) AS commits, argMaxState(actor_login, created_at) AS last_login ` +
           `FROM events_raw ` +
           `WHERE actor_id IN ({ids:Array(UInt32)}) AND toYYYYMM(created_at) = {month:UInt32} ` +
           `AND event_type = 'PushEvent' ` +
           `GROUP BY actor_id, month`,
-        query_params: { ids: actorIds, month },
-      });
+        actorIds,
+        (chunk) => ({ ids: chunk, month }),
+      );
       log(
         `hora ${hourStart}: ${actorIds.length} grupos (actor_id, month) ` +
           `recompostos na ${mv}`,
@@ -163,24 +242,21 @@ async function compensateOneMv(
         log(`hora ${hourStart}: sem eventos de push na hora — ${mv} inalterada`);
         return 0;
       }
-      await clickhouse.command({
-        query:
-          `ALTER TABLE ${mv} DELETE ` +
+      await runChunkedCompensation(
+        clickhouse,
+        `ALTER TABLE ${mv} DELETE ` +
           `WHERE actor_id IN ({ids:Array(UInt32)}) AND month = {month:UInt32} ` +
           `SETTINGS mutations_sync = 2`,
-        query_params: { ids: actorIds, month },
-      });
-      await clickhouse.command({
-        query:
-          `INSERT INTO ${mv} ` +
+        `INSERT INTO ${mv} ` +
           `SELECT actor_id, repo_id, toYYYYMM(created_at) AS month, ` +
           `sum(push_distinct_size) AS commits ` +
           `FROM events_raw ` +
           `WHERE actor_id IN ({ids:Array(UInt32)}) AND toYYYYMM(created_at) = {month:UInt32} ` +
           `AND event_type = 'PushEvent' ` +
           `GROUP BY actor_id, repo_id, month`,
-        query_params: { ids: actorIds, month },
-      });
+        actorIds,
+        (chunk) => ({ ids: chunk, month }),
+      );
       log(
         `hora ${hourStart}: ${actorIds.length} grupos (actor_id, repo_id, month) ` +
           `recompostos na ${mv}`,
@@ -195,16 +271,12 @@ async function compensateOneMv(
       }
       // Sem dimensao de mes: o grupo e o repo inteiro, que soma todos os
       // Watch/ForkEvents da historia do repo.
-      await clickhouse.command({
-        query:
-          `ALTER TABLE ${mv} DELETE ` +
+      await runChunkedCompensation(
+        clickhouse,
+        `ALTER TABLE ${mv} DELETE ` +
           `WHERE repo_id IN ({ids:Array(UInt32)}) ` +
           `SETTINGS mutations_sync = 2`,
-        query_params: { ids: repoIds },
-      });
-      await clickhouse.command({
-        query:
-          `INSERT INTO ${mv} ` +
+        `INSERT INTO ${mv} ` +
           `SELECT repo_id, ` +
           `countIf(event_type = 'WatchEvent') AS stars, ` +
           `countIf(event_type = 'ForkEvent') AS forks ` +
@@ -212,8 +284,9 @@ async function compensateOneMv(
           `WHERE repo_id IN ({ids:Array(UInt32)}) ` +
           `AND event_type IN ('WatchEvent', 'ForkEvent') ` +
           `GROUP BY repo_id`,
-        query_params: { ids: repoIds },
-      });
+        repoIds,
+        (chunk) => ({ ids: chunk }),
+      );
       log(
         `hora ${hourStart}: ${repoIds.length} grupos repo_id ` +
           `recompostos na ${mv}`,
@@ -228,18 +301,14 @@ async function compensateOneMv(
       }
       // Grupo (repo_id, month), como MV_DEV_LANGUAGE_MONTHLY mas por chave de
       // repo (chave estavel — repos renomeiam, sempre chavear por repo_id).
-      await clickhouse.command({
-        query:
-          `ALTER TABLE ${mv} DELETE ` +
-          `WHERE repo_id IN ({ids:Array(UInt32)}) AND month = {month:UInt32} ` +
-          `SETTINGS mutations_sync = 2`,
-        query_params: { ids: repoIds, month },
-      });
       // Re-select de MES INTEIRO: o DELETE apaga o grupo e o re-INSERT
       // recompoe do events_raw completo do mes — idempotente.
-      await clickhouse.command({
-        query:
-          `INSERT INTO ${mv} ` +
+      await runChunkedCompensation(
+        clickhouse,
+        `ALTER TABLE ${mv} DELETE ` +
+          `WHERE repo_id IN ({ids:Array(UInt32)}) AND month = {month:UInt32} ` +
+          `SETTINGS mutations_sync = 2`,
+        `INSERT INTO ${mv} ` +
           `SELECT repo_id, toYYYYMM(created_at) AS month, ` +
           `sum(push_distinct_size) AS commits, count() AS pushes, ` +
           `argMaxState(repo_name, created_at) AS repo_name_state ` +
@@ -247,10 +316,49 @@ async function compensateOneMv(
           `WHERE repo_id IN ({ids:Array(UInt32)}) AND toYYYYMM(created_at) = {month:UInt32} ` +
           `AND event_type = 'PushEvent' ` +
           `GROUP BY repo_id, month`,
-        query_params: { ids: repoIds, month },
-      });
+        repoIds,
+        (chunk) => ({ ids: chunk, month }),
+      );
       log(
         `hora ${hourStart}: ${repoIds.length} grupos (repo_id, month) ` +
+          `recompostos na ${mv}`,
+      );
+      return repoIds.length;
+    }
+
+    case MV_REPO_MOONS: {
+      if (repoIds.length === 0) {
+        log(`hora ${hourStart}: sem repos tocados na hora — ${mv} inalterada`);
+        return 0;
+      }
+      // Sem dimensao temporal, como mv_repo_stars: o grupo e o repo inteiro,
+      // que soma os Issues/PullRequestEvents da historia. O re-INSERT espelha
+      // o WHERE da definicao (event_type + action relevante) — sem o filtro de
+      // action, repo so com action 'labeled' ganharia linha falsa de zeros.
+      await runChunkedCompensation(
+        clickhouse,
+        `ALTER TABLE ${mv} DELETE ` +
+          `WHERE repo_id IN ({ids:Array(UInt32)}) ` +
+          `SETTINGS mutations_sync = 2`,
+        `INSERT INTO ${mv} ` +
+          `SELECT repo_id, ` +
+          `countIf(event_type = 'IssuesEvent' AND action = 'opened') AS issues_opened, ` +
+          `countIf(event_type = 'IssuesEvent' AND action = 'reopened') AS issues_reopened, ` +
+          `countIf(event_type = 'IssuesEvent' AND action = 'closed') AS issues_closed, ` +
+          `countIf(event_type = 'PullRequestEvent' AND action = 'opened') AS prs_opened, ` +
+          `countIf(event_type = 'PullRequestEvent' AND action = 'reopened') AS prs_reopened, ` +
+          `countIf(event_type = 'PullRequestEvent' AND action = 'closed') AS prs_closed, ` +
+          `countIf(event_type = 'PullRequestEvent' AND action = 'merged') AS prs_merged ` +
+          `FROM events_raw ` +
+          `WHERE repo_id IN ({ids:Array(UInt32)}) ` +
+          `AND ((event_type = 'IssuesEvent' AND action IN ('opened', 'reopened', 'closed')) ` +
+          `OR (event_type = 'PullRequestEvent' AND action IN ('opened', 'reopened', 'closed', 'merged'))) ` +
+          `GROUP BY repo_id`,
+        repoIds,
+        (chunk) => ({ ids: chunk }),
+      );
+      log(
+        `hora ${hourStart}: ${repoIds.length} grupos repo_id ` +
           `recompostos na ${mv}`,
       );
       return repoIds.length;

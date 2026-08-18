@@ -306,6 +306,9 @@ describe.skipIf(!postgresAvailable)('migrations runner against local Postgres', 
           ['orbit_radius', { data_type: 'real', is_nullable: 'NO' }],
           ['orbit_speed', { data_type: 'real', is_nullable: 'NO' }],
           ['orbit_eccentricity', { data_type: 'real', is_nullable: 'NO' }],
+          // GU-701 (migration 015): luas dos planetas (issues/PRs abertos).
+          ['issues_open', { data_type: 'integer', is_nullable: 'NO' }],
+          ['prs_open', { data_type: 'integer', is_nullable: 'NO' }],
         ]),
       );
       expect(byTable.get('orgs')).toEqual(

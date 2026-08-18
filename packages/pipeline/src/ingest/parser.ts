@@ -40,6 +40,15 @@ export interface EventRow {
   push_distinct_size: number;
   push_size: number;
   ref: string;
+  /**
+   * payload.action dos eventos de issues/PR (GU-701): alimenta a MV
+   * mv_repo_moons (delta de issues/PRs abertos). So IssuesEvent e
+   * PullRequestEvent carregam action; todos os demais tipos ficam com ''.
+   * Formato novo do GH Archive (>= 2025-11) carrega o campo; eventos antigos
+   * podem nao ter — ausente/garbage vira '' (a MV filtra por action relevante,
+   * entao '' nunca conta como aberto/fechado).
+   */
+  action: string;
 }
 
 export type ParseEventResult =
@@ -157,6 +166,7 @@ export function parseEventLine(line: string): ParseEventResult {
   let pushDistinctSize = 0;
   let pushSize = 0;
   let ref = '';
+  let action = '';
   let clampedDistinctSize = false;
   // GU-109: conhecida apenas quando PushEvent carrega distinct_size finito.
   // Ausente/garbage = metrica indisponivel (formato novo, ADR-20260802); o
@@ -168,6 +178,14 @@ export function parseEventLine(line: string): ParseEventResult {
     const payloadObj = payload as Record<string, unknown>;
     if (typeof payloadObj.ref === 'string') {
       ref = payloadObj.ref;
+    }
+    // GU-701: apenas IssuesEvent/PullRequestEvent carregam action (o delta de
+    // abertos da MV mv_repo_moons depende dela). Demais tipos: '' sempre —
+    // um action de outro tipo de evento nunca deve contar na MV.
+    if (eventType === 'IssuesEvent' || eventType === 'PullRequestEvent') {
+      if (typeof payloadObj.action === 'string') {
+        action = payloadObj.action;
+      }
     }
     if (eventType === 'PushEvent') {
       // ADR-gharchive-clickhouse: distinct_size e a fonte de commits (size
@@ -202,6 +220,7 @@ export function parseEventLine(line: string): ParseEventResult {
       push_distinct_size: pushDistinctSize,
       push_size: pushSize,
       ref,
+      action,
     },
     clampedDistinctSize,
     pushCommitCountKnown,

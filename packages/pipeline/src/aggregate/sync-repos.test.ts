@@ -453,6 +453,7 @@ function pushRow(id: number, actorId: number, login: string, createdAt: string, 
     push_distinct_size: distinct,
     push_size: distinct,
     ref: 'refs/heads/main',
+    action: '',
   };
 }
 
@@ -469,6 +470,7 @@ function watchRow(id: number, actorId: number, login: string, createdAt: string,
     push_distinct_size: 0,
     push_size: 0,
     ref: '',
+    action: '',
   };
 }
 

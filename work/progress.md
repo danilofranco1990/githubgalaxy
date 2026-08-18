@@ -14,6 +14,15 @@ Formato:
 
 ---
 
+## GU-701 — Shards estaticos de detalhe de desenvolvedor
+**Data:** 2026-08-18 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-701/
+
+- Escopo expandido (sanctionado pelo owner; criterio #3 exige contagem de luas): `events_raw.action` (014 + parser) → MV `mv_repo_moons` (REPAIRABLE_MVS) → `sync-moons` (delta de abertos NO TS, `prs_open = opened + reopened - closed - merged`, clamps logados) → `build-dev-shards` (`devs/{version}/{devId mod 4096}.json`, opt-outs fora no SQL, brotli + immutable, planets com luas no shard). CLI `sync-moons` + `build-dev-shards` wired (runSyncUniverse orgs→repos→moons→metrics). **18/18 dev-shards** (verify oficial), 25/25 mv, 11/11 sync-moons; suite 791 passed; typecheck 5/5, lint 0. Stack real: ALTER action aplicado, MV criada, migration 015 up, reparo da hora 2026-08-02-14 completo, sync-moons real (127 luas, 53 clamps honestos), build real (359 devs → 346 shards, brotli max 388 B vs criterio 409600 B), shard 4053 inspecionado.
+- **Bug real corrigido (fora do filesHint):** compensacao do reparo estourava `http_max_field_value_size` (131072 B default 24.8) com hora real (30k repos = 300+ KB percent-encoded). Fix: `chunkCompensationIds` (orcamento 64 KB JSON/command) + `runChunkedCompensation` — DELETE+re-INSERT por chunk, provado no stack real (reparo 167680 linhas em 13.8s com as 5 MVs recompostas).
+- **Formula de luas:** `prs_open` desconta `merged` alem de `closed` (merge fecha a PR; medido na hora real). `galaxy_id` do shard: `unknown` nunca adivinhado (regra 7). Sem segundo request no painel: planets+luas ja estao no shard.
+
+---
+
 ## GU-606 — CLI de inspecao de tiles
 **Data:** 2026-08-17 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-606/
 
@@ -150,13 +159,13 @@ Formato:
 | L4 — Classificacao | GU-401 a GU-406 | 6/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 2/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
-| L7 — Artefatos estaticos | GU-701 a GU-703 | 0/3 | Dados |
+| L7 — Artefatos estaticos | GU-701 a GU-703 | 1/3 | Dados |
 | L8 — Motor 3D | GU-801 a GU-810 | 0/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **32/76** (+2 DEFERRED) | |
+| **Total** | | **33/76** (+2 DEFERRED) | |
 
 ## Gates
 

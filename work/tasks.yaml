@@ -1068,7 +1068,10 @@ tasks:
       - pnpm --filter @gu/pipeline test src/publish/dev-shards.test.ts
     filesHint:
       - packages/pipeline/src/publish/dev-shards.ts
-    status: TODO
+    status: DONE
+    completedAt: 2026-08-18
+    evidencePath: docs/progress/github-universe/GU-701/
+    scopeNote: "Escopo expandido sancionado pelo owner (criterio #3 exige contagem de luas): events_raw.action + parser, MV mv_repo_moons, sync-moons (repos.issues_open/prs_open) e o fix de chunking da compensacao de reparo (Field value too long em hora real)"
     riskNotes:
       - "Particionar por devId mod 4096 distribui uniformemente; particionar por faixa criaria shards gigantes nos ids antigos"
 

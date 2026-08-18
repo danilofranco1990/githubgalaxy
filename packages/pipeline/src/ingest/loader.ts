@@ -238,12 +238,13 @@ export async function loadHourFile(
       await flushBatch();
     }
 
-    // GU-105/GU-106: as MVs derivadas de events_raw (commits, language, stars)
-    // nao enxergam o DELETE leve do reparo (medido no ClickHouse 24.8) — sem
-    // compensacao, uma hora reparada soma duas vezes em cada MV. A
-    // compensacao repoe os grupos afetados a partir de events_raw; falha aqui
-    // falha a hora (checkpoint 'error') e a retomada refaz o reparo do zero —
-    // nunca duplica. Sem MV no banco, loga e segue.
+    // GU-105/GU-106/GU-201/GU-701: as MVs derivadas de events_raw (commits,
+    // language, stars, repo_commits, repo_moons) nao enxergam o DELETE leve do
+    // reparo (medido no ClickHouse 24.8) — sem compensacao, uma hora reparada
+    // soma duas vezes em cada MV. A compensacao repoe os grupos afetados a
+    // partir de events_raw; falha aqui falha a hora (checkpoint 'error') e a
+    // retomada refaz o reparo do zero — nunca duplica. Sem MV no banco, loga
+    // e segue.
     if (repaired) {
       await compensateRepairedHour(opts.clickhouse, hour, log);
     }

@@ -570,6 +570,7 @@ describe.skipIf(!postgresAvailable)('persistencia historica no Postgres real', (
           '012_nebulas.sql',
           '013_constellations.sql',
           '014_galaxies.sql',
+          '015_repo_moons.sql',
         ]);
 
         await recordLanguageCoverage(pool, fakeReport({}));

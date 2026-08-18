@@ -1,0 +1,13 @@
+
+> @gu/pipeline@0.0.0 test C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> vitest run "src/publish/dev-shards.test.ts"
+
+
+ RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/pipeline
+
+
+ Test Files  1 passed (1)
+      Tests  18 passed (18)
+   Start at  01:14:30
+   Duration  19.26s (transform 122ms, setup 0ms, import 426ms, tests 18.53s, environment 0ms)
+
