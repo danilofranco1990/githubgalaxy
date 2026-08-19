@@ -1,0 +1,13 @@
+
+> @gu/schema@0.0.0 test C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\schema
+> vitest run "src/search-codec.test.ts"
+
+
+ RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/schema
+
+
+ Test Files  1 passed (1)
+      Tests  24 passed (24)
+   Start at  10:00:28
+   Duration  742ms (transform 94ms, setup 0ms, import 137ms, tests 173ms, environment 0ms)
+

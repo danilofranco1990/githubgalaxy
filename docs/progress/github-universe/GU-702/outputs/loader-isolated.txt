@@ -1,0 +1,34 @@
+
+> @gu/pipeline@0.0.0 test C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> vitest run "src/ingest/loader.test.ts"
+
+
+ RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/pipeline
+
+ ❯ src/ingest/loader.test.ts (9 tests | 1 failed) 42073ms
+     × erro no meio do arquivo: checkpoint error com rows parciais e relanca 5019ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/ingest/loader.test.ts > loadHourFile — unit (client fake) > erro no meio do arquivo: checkpoint error com rows parciais e relanca
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/ingest/loader.test.ts:351:3
+    349|   });
+    350|
+    351|   it('erro no meio do arquivo: checkpoint error com rows parciais e re…
+       |   ^
+    352|     const dir = await makeTempDir();
+    353|     const lines = new Array<string>(210_000);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 8 passed (9)
+   Start at  10:13:30
+   Duration  44.66s (transform 271ms, setup 0ms, import 1.20s, tests 42.07s, environment 0ms)
+
+C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline:
+ ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @gu/pipeline@0.0.0 test: `vitest run "src/ingest/loader.test.ts"`
+Exit status 1

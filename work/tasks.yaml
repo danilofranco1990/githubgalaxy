@@ -1092,7 +1092,9 @@ tasks:
     filesHint:
       - packages/pipeline/src/publish/search-index.ts
       - packages/schema/src/search-codec.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-702
+    completedAt: 2026-08-18T21:45:00-03:00
     riskNotes:
       - "ADR-hospedagem: D1 free tem teto de 500 MB/banco e o indice da ~1,5 GB; Workers free tem teto de 100k req/dia, que apertaria justamente num pico viral. Indice estatico nao tem nenhum dos dois tetos."
 

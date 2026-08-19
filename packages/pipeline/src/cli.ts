@@ -17,6 +17,7 @@
 //   pnpm pipeline apply-opt-out
 //   pnpm pipeline sync-moons [--page-size N]
 //   pnpm pipeline build-dev-shards [--version AAAA-MM-DDTHH:mm:ss.sssZ] [--out <dir>]
+//   pnpm pipeline build-search-index [--version AAAA-MM-DDTHH:mm:ss.sssZ] [--out <dir>]
 //   pnpm pipeline build-universe [--dry-run] [--threshold N]
 //   pnpm pipeline inspect-tile <path|url> [--stars N] [--manifest <path|url>]
 //
@@ -135,6 +136,11 @@ import {
   formatDevShardsReport,
   type BuildDevShardsResult,
 } from './publish/dev-shards.js';
+import {
+  buildSearchIndex,
+  formatSearchIndexReport,
+  type BuildSearchIndexResult,
+} from './publish/search-index.js';
 
 export { runBuildUniverse, parseBuildUniverseArgs } from './build-universe.js';
 export { runInspectTile, parseInspectTileArgs } from './tile/inspect.js';
@@ -386,6 +392,13 @@ async function runCli(argv: readonly string[]): Promise<void> {
     });
     return;
   }
+  if (subcommand === 'build-search-index') {
+    await runBuildSearchIndexCli(argv.slice(1), {
+      pool: new Pool({ ...pgConfigFromEnv(), max: 4 }),
+      s3: tileWriterConfigFromEnv(),
+    });
+    return;
+  }
   if (subcommand === 'reconcile') {
     await runReconcileCli(argv.slice(1), {
       clickhouse: createClient(clickhouseConfigFromEnv()),
@@ -460,7 +473,7 @@ async function runCli(argv: readonly string[]): Promise<void> {
   if (subcommand !== 'ingest') {
     throw new RangeError(
       `subcomando desconhecido: ${JSON.stringify(subcommand)} ` +
-        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'sync-moons' | 'build-dev-shards' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies' | 'spatialize-stars' | 'build-universe' | 'inspect-tile')`,
+        `(esperado 'ingest' | 'stats' | 'sync-devs' | 'sync-universe' | 'sync-moons' | 'build-dev-shards' | 'build-search-index' | 'reconcile' | 'resolve-language' | 'coverage' | 'classify-stars' | 'classify-galaxies' | 'classify-black-holes' | 'classify-nebulas' | 'classify-constellations' | 'apply-opt-out' | 'spatialize-galaxies' | 'spatialize-stars' | 'build-universe' | 'inspect-tile')`,
     );
   }
   const args = parseIngestArgs(argv);
@@ -968,6 +981,106 @@ export async function runBuildDevShardsCli(
       return;
     }
     out(formatDevShardsReport(result));
+  } finally {
+    await pool.end();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GU-702: build-search-index (indice de busca estatico — L7-02)
+// ---------------------------------------------------------------------------
+
+/** Args parseados do build-search-index. */
+export interface ParsedBuildSearchIndexArgs {
+  /** Versao do path (`search/{version}/`). Default: instante do build (ISO). */
+  version: string;
+  /** Grava os MESMOS bytes brotli em disco (sem S3) — testes/inspecao. */
+  outDir?: string;
+}
+
+/**
+ * Parse puro do build-search-index: mesmo contrato de args do build-dev-shards
+ * (`--version` ISO com Z obrigatorio, `--out <dir>`). Sem `--out` o default e upload via
+ * S3 (tileWriterConfigFromEnv). Desconhecido -> RangeError.
+ */
+export function parseBuildSearchIndexArgs(argv: readonly string[]): ParsedBuildSearchIndexArgs {
+  const args: ParsedBuildSearchIndexArgs = { version: new Date().toISOString() };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case '--version': {
+        if (value === undefined || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
+          throw new RangeError(
+            `--version deve ser ISO 8601 UTC com milissegundos (ex.: 2026-08-18T12:00:00.000Z), recebido: ${JSON.stringify(value)}`,
+          );
+        }
+        args.version = value;
+        i += 1;
+        break;
+      }
+      case '--out': {
+        if (value === undefined || value.trim() === '') {
+          throw new RangeError('--out exige um diretorio');
+        }
+        args.outDir = value;
+        i += 1;
+        break;
+      }
+      default:
+        throw new RangeError(`argumento desconhecido: ${JSON.stringify(arg)}`);
+    }
+  }
+  return args;
+}
+
+/**
+ * Dependencias injetaveis do CLI do indice de busca (mesmo contrato do dev-shards).
+ */
+export interface RunBuildSearchIndexDeps {
+  pool: Pool;
+  s3?: TileWriterS3Options;
+  log?: (message: string) => void;
+  out?: (message: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/**
+ * Constroi e publica o indice de busca (GU-702, L7-02): keyset sobre a fatia limpa
+ * posicionada (mesma fonte do octree), particao por `lower(login).slice(0, 2)`, entradas
+ * com login/dev_id/position/galaxy_id (fly-to sem segundo request), brotli q11 +
+ * Cache-Control immutable, manifest Zod publicado DEPOIS dos shards (nunca versao com
+ * shard faltando). Sem `--out`, sobe ao S3 com retry/backoff explicito; `--out` grava os
+ * MESMOS bytes em disco (testes e inspecao).
+ */
+export async function runBuildSearchIndexCli(
+  argv: readonly string[],
+  deps: RunBuildSearchIndexDeps,
+): Promise<void> {
+  const args = parseBuildSearchIndexArgs(argv);
+  const log = deps.log ?? ((message: string): void => console.log(`[build-search-index] ${message}`));
+  const out = deps.out ?? ((message: string): void => console.log(message));
+  const setExitCode = deps.setExitCode ?? ((code: number): void => { process.exitCode = code; });
+  const { pool } = deps;
+  try {
+    log(
+      `iniciando (version ${args.version}${args.outDir !== undefined ? `, --out ${args.outDir}` : ', upload S3'})`,
+    );
+    let result: BuildSearchIndexResult;
+    try {
+      result = await buildSearchIndex({
+        pool,
+        s3: deps.s3,
+        outDir: args.outDir,
+        version: args.version,
+        log,
+      });
+    } catch (error) {
+      log(`falha ao construir indice de busca: ${error instanceof Error ? error.message : String(error)}`);
+      setExitCode(1);
+      return;
+    }
+    out(formatSearchIndexReport(result));
   } finally {
     await pool.end();
   }

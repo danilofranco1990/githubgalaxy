@@ -14,6 +14,16 @@ Formato:
 
 ---
 
+## GU-702 — Indice de busca estatico particionado por prefixo de login
+**Data:** 2026-08-18 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-702/
+
+- `packages/schema/src/search-codec.ts` (L7-02, contrato de 2 pacotes): shard binario `search/{version}/{aa}.bin` — header 16 B (magic u32 LE, schemaVersion u16, entryCount, payloadBytes) + corpo AoS de 57 B/entrada (login 39 B fixo, dev_id u32, position 3x f32, galaxy_id u16); erros nomeados (BAD_MAGIC, SCHEMA_VERSION_MISMATCH, BUFFER_LENGTH_MISMATCH, LOGIN_TOO_LONG — nunca truncar), LITTLE_ENDIAN explicito + bytes literais nos testes (round-trip e cego a endianness). `packages/pipeline/src/publish/search-index.ts`: particao pelos 2 primeiros chars de `lower(login)` (1296 alfanumericos + shard `_` para short/sparse com razao registrada), fonte = mesmos filtros do octree (`in_universe` + posicao) com keyset 50k, `galaxy_id` u16 pela MESMA query do tiling (`GALAXIES_SQL` importada, >65536 aborta), brotli q11 + immutable, manifest Zod com superRefine (soma das entradas === devsCount, ordem lexicografica — regra 6 executavel), upload sem HEAD (decisao 7 do ADR) com pool 16 + retry backoff, **manifest publicado por ultimo** (atomicidade), CLI `build-search-index [--version ISO-msZ] [--out dir]`. **29/29 + codec 24/24 testes**, typecheck 5/5, lint 0, suite 351+819 (flake pre-existente do loader provado com/sem o arquivo).
+- **Criterio #3 medido:** 23.000 logins realistas prefixo 'ab' (PRNG seedado 0x702702) = 1.311.016 B cru → **274.708 B brotli@11 (268,3 KiB)** vs teto 300 KiB, razao 4,8x. Aviso de escala: ~350 MB por build full em ~1.297 shards.
+- **Login em largura fixa 39 B** (teto real do GitHub) em vez de (offset,len): leitura O(1) sem indice de offsets; brotli absorve o padding. `LOGIN_TOO_LONG` aborta o build — dev truncado sumiria da busca em silencio (regra 6). Sem `z.iso.datetime()` (Zod 4 moveu para plugin — regex explicita nos dois lados).
+- L7: 2/3 (falta GU-703, cliente de busca do frontend — depende desta task).
+
+---
+
 ## GU-701 — Shards estaticos de detalhe de desenvolvedor
 **Data:** 2026-08-18 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-701/
 
@@ -159,7 +169,7 @@ Formato:
 | L4 — Classificacao | GU-401 a GU-406 | 6/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 2/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
-| L7 — Artefatos estaticos | GU-701 a GU-703 | 1/3 | Dados |
+| L7 — Artefatos estaticos | GU-701 a GU-703 | 2/3 | Dados |
 | L8 — Motor 3D | GU-801 a GU-810 | 0/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |

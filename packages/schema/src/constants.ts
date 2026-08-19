@@ -132,3 +132,25 @@ export const TILE_INDEX_MAGIC = 0x54494e44;
  * dois lados precisam falhar alto, nunca decodificar com offsets errados.
  */
 export const TILE_INDEX_SCHEMA_VERSION = 1;
+
+/**
+ * Magic number do header dos shards do indice de busca (GU-702).
+ *
+ * O valor 0x53455243 corresponde aos bytes `53 45 52 43` = "SERC" quando lidos do mais
+ * significativo para o menos significativo. O shard e little-endian, entao os bytes
+ * GRAVADOS em disco ficam na ordem inversa: `43 52 45 53` ("CRES") — mesmo padrao do
+ * `TILE_MAGIC` do tile ("INUG" em disco) e do `TILE_INDEX_MAGIC` ("DNIT"), esperado, nao
+ * um bug.
+ *
+ * `decodeSearchShard` rejeita qualquer buffer cujo `magic` nao bata com este valor.
+ */
+export const SEARCH_INDEX_MAGIC = 0x53455243;
+
+/**
+ * Versao do schema binario dos shards do indice de busca (GU-702). Mudar o layout de
+ * `encodeSearchShard`/`decodeSearchShard` exige incrementar este valor e reconstruir
+ * todos os shards ja publicados — o indice e contrato entre o pipeline (GU-702 escreve) e
+ * o cliente de busca (GU-703 le), e os dois lados precisam falhar alto, nunca decodificar
+ * com offsets errados.
+ */
+export const SEARCH_INDEX_SCHEMA_VERSION = 1;

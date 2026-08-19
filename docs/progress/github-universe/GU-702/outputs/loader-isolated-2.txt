@@ -1,0 +1,13 @@
+
+> @gu/pipeline@0.0.0 test C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> vitest run "src/ingest/loader.test.ts"
+
+
+ RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/pipeline
+
+
+ Test Files  1 passed (1)
+      Tests  9 passed (9)
+   Start at  10:14:33
+   Duration  28.86s (transform 204ms, setup 0ms, import 607ms, tests 27.82s, environment 0ms)
+
