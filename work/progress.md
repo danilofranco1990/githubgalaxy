@@ -24,6 +24,16 @@ Formato:
 
 ---
 
+## GU-802 — TileLoader com fetch, decode e cache LRU com teto de memoria
+**Data:** 2026-08-19 · **Agent:** graphics-engineer · **Evidencia:** docs/progress/github-universe/GU-802/
+
+- `packages/universe/src/octree/` (L8, 2/10): `decode.worker.ts` expoe `decodeTileMessage` como FONTE UNICA do decode (padrao createWorkerCore do GU-504) — worker real (transferable nos dois sentidos, zero-copy), fallback inline sem `Worker` e fake dos testes chamam a MESMA funcao, que delega a `decodeTile` de @gu/schema (regra #4, parse nunca reimplementado). `TileLoader`: cache LRU com teto configuravel (default 512 MB) medindo `byteLength` REAL do buffer (`memoryBytes()` observavel, eviction subtrai exato); dedup `Map<url, InFlight>` (2 loads concorrentes = 1 fetch, inclusive durante retry); abort com refcount por consumidor (so o ULTIMO cancela o fetch; signal pre-abortado = 0 requests); retry com backoff exponencial jitterizado (3 tentativas, base 250ms) classificado por codigo — `SCHEMA_VERSION_MISMATCH` NAO retry (recarregar manifest), corrupcao de download retry, 4xx/abort nao; falha final rejeita `TileLoadError{code,url,attempts,cause}` sem travar a cena. Tudo observavel por `onEvent` (fetchStarted/fetchRetry com delayMs/fetchAborted/tileCached/tileEvicted/loadFailed/decodeFallback) — regra 6. **56/56 testes no pacote** (30 do GU-801 verdes), typecheck 5/5, lint 0. **26 testes** em servidor HTTP local com tiles sinteticos reais (`generateSyntheticTile`): 7 criterios cobertos, eviction no teto exato, abort confirmado pelo socket, determinismo sem timers frageis (delay/rand injetados).
+- **Decisoes:** retry policy por codigo de erro (SCHEMA_VERSION_MISMATCH = dado errado para sempre, nao e problema de rede); abort detectado por `name === 'AbortError'` (realms diferentes Node/browser); tile maior que o teto inteiro permanece em cache (evictar o proprio tile forçaria refetch); fallback inline sem `Worker` emite `decodeFallback` — nunca silencioso.
+- **Mutacao spot-check:** M1 (touch LRU), M2 (eviction), M4 (sem retry), M5 (sem dedup) MORTAS; M3 (bypass Worker->inline) SOBREVIVE — caminho do worker real so exercitavel em browser, vai ao Playwright do GU-808 (risco conhecido, documentado no header).
+- L8: 2/10.
+
+---
+
 ## GU-703 — Cliente de busca com carga de shard sob demanda e fuzzy local
 **Data:** 2026-08-18 · **Agent:** frontend-engineer · **Evidencia:** docs/progress/github-universe/GU-703/
 
@@ -188,15 +198,15 @@ Formato:
 | L2 — Linguagem | GU-201 a GU-205 | 5/5 | Dados |
 | L3 — Agregacao | GU-301 a GU-305 | 5/5 | Dados |
 | L4 — Classificacao | GU-401 a GU-406 | 6/6 | Dados |
-| L5 — Espacializacao | GU-501 a GU-504 | 2/4 | Dados |
+| L5 — Espacializacao | GU-501 a GU-504 | 4/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 3/3 | Dados + Interface |
-| L8 — Motor 3D | GU-801 a GU-810 | 1/10 | Universo |
+| L8 — Motor 3D | GU-801 a GU-810 | 2/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **35/76** (+2 DEFERRED) | |
+| **Total** | | **48/76** (+2 DEFERRED) | |
 
 ## Gates
 

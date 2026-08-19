@@ -1165,7 +1165,9 @@ tasks:
     filesHint:
       - packages/universe/src/octree/TileLoader.ts
       - packages/universe/src/octree/decode.worker.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-802
+    completedAt: 2026-08-19T11:00:00-03:00
 
   - id: GU-803
     agent: graphics-engineer
