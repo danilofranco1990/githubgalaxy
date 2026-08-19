@@ -14,6 +14,16 @@ Formato:
 
 ---
 
+## GU-801 — Canvas R3F com skybox procedural e loop de render
+**Data:** 2026-08-19 · **Agent:** graphics-engineer · **Evidencia:** docs/progress/github-universe/GU-801/
+
+- Primeiro codigo real do motor 3D (L8): `@gu/universe` exporta `<UniverseCanvas />` SSR-safe (fallback informativo sem WebGL2, nunca tela preta), renderer WebGL2 com antialias + ACESFilmic + sRGB (funcoes puras em `src/webgl.ts`), e skybox 100% procedural (SDD Secao 14): estrelas de fundo por PRNG seedado mulberry32, Via Lactea como disco XZ com y~N(0,sigma) por Box-Muller (seeds fixos = mesmos bytes), gradiente #0a0a0f->#050510 no eixo Z interpolado em espaco LINEAR. Grupo do skybox segue a camera por frame (unico trabalho O(1) alem dos 3 draw calls fixos — zero alocacao por frame, dados pre-computados em useMemo). **30/30 testes** (determinismo byte-a-byte, distribuicoes, webgl puro, fallback em jsdom, caminho feliz com mock pass-through do R3F), typecheck 5/5, lint 0.
+- **three@0.185.1 NAO embala tipos** (0 .d.ts no tarball, medido) -> `@types/three@^0.185.0` obrigatorio; **jsdom@30 exige Node >=22.22.2** (ambiente tem 22.13.1) -> pinnei `jsdom@^26.1.0` (node >=18).
+- **Criterio 7 (60fps) por construcao, nao medido:** jsdom nao mede fps; evidencia registrada (3 draw calls + ~150 KB GPU) e medicao real fica para GU-808.
+- L8: 1/10.
+
+---
+
 ## GU-703 — Cliente de busca com carga de shard sob demanda e fuzzy local
 **Data:** 2026-08-18 · **Agent:** frontend-engineer · **Evidencia:** docs/progress/github-universe/GU-703/
 
@@ -181,12 +191,12 @@ Formato:
 | L5 — Espacializacao | GU-501 a GU-504 | 2/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 3/3 | Dados + Interface |
-| L8 — Motor 3D | GU-801 a GU-810 | 0/10 | Universo |
+| L8 — Motor 3D | GU-801 a GU-810 | 1/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **34/76** (+2 DEFERRED) | |
+| **Total** | | **35/76** (+2 DEFERRED) | |
 
 ## Gates
 

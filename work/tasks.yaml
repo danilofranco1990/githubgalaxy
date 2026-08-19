@@ -1141,7 +1141,12 @@ tasks:
     filesHint:
       - packages/universe/src/Canvas.tsx
       - packages/universe/src/render/Skybox.tsx
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-801
+    completedAt: 2026-08-19T07:35:00-03:00
+    riskNotes:
+      - "A medicao real de fps fica para GU-808: jsdom nao mede fps (criterio 7 da propria task). Evidencia por construcao registrada: 3 draw calls fixos + 1 copia de vector/frame, ~150 KB de GPU."
+      - "jsdom 30 exige Node >= 22.22.2; o ambiente tem 22.13.1 — pinnei jsdom@^26.1.0 (node >=18)."
 
   - id: GU-802
     agent: graphics-engineer
