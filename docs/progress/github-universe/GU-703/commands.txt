@@ -1,0 +1,61 @@
+# GU-703 — comandos de verificacao
+
+Tudo rodado em 2026-08-18, sessao de execucao, apos implementacao via frontend-engineer.
+
+## Verify oficial da task
+
+```
+$ pnpm --filter web test src/lib/search.test.ts
+
+> web@0.0.0 test C:\Users\Danilo\Documents\Projetos\githubgalaxy\apps\web
+> vitest run "src/lib/search.test.ts"
+
+ RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/apps/web
+
+ Test Files  1 passed (1)
+      Tests  36 passed (36)
+   Start at  22:14:27
+   Duration  2.99s (transform 492ms, setup 0ms, import 1.13s, tests 834ms, environment 0ms)
+```
+
+## Latencia do aceite #7 (console do teste)
+
+```
+latencia de busca em cache sobre 23005 entradas (30 amostras): media 6.67ms, p99 11.00ms; carga inicial 66.7ms
+```
+
+## Typecheck e lint do pacote
+
+```
+$ pnpm --filter web typecheck   # tsc --noEmit: OK (sem saida)
+$ pnpm --filter web lint        # eslint .: OK (sem saida)
+```
+
+## Monorepo inteiro (contrato compartilhado)
+
+```
+$ pnpm -r typecheck
+packages/schema typecheck: Done
+packages/pipeline typecheck: Done
+packages/universe typecheck: Done
+apps/web typecheck: Done
+(5/5 pacotes, sem saida de erro)
+
+$ pnpm -r test
+schema 351 passed | pipeline 793 passed (+29 skipped) | web 36 passed
+```
+
+## Suite web completa
+
+```
+$ pnpm --filter web test
+Test Files  1 passed (1)
+     Tests  36 passed (36)
+```
+
+## Preflight
+
+```
+$ git status --porcelain   # vazio antes da implementacao
+$ python backlog check     # backlog OK - 77 tasks
+```

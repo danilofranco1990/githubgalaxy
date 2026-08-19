@@ -1114,7 +1114,9 @@ tasks:
       - pnpm --filter web test src/lib/search.test.ts
     filesHint:
       - apps/web/lib/search.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-703
+    completedAt: 2026-08-18T22:20:00-03:00
     riskNotes:
       - "SDD Secao 9 previa Fuse.js sobre o snapshot inteiro. A ideia sobrevive — mas aplicada a um shard de 23k entradas, nao a 30M."
 

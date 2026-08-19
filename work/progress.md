@@ -14,6 +14,17 @@ Formato:
 
 ---
 
+## GU-703 — Cliente de busca com carga de shard sob demanda e fuzzy local
+**Data:** 2026-08-18 · **Agent:** frontend-engineer · **Evidencia:** docs/progress/github-universe/GU-703/
+
+- `apps/web/src/lib/search.ts` (L7-03, primeiro codigo real do web — era stub): manifest no boot (Set de chaves existentes, versao conferida contra o path — CDN velho nao parece universo novo), shard sob demanda no 2o caractere (`searchShardKeyOf` espelha o particionamento do pipeline, key fora do manifest => `no-shard` SEM request), cache da sessao + dedup de requests em voo (`Map<key, Promise>` — 1 Class B op por shard), `peek()` sincrono para a UI renderizar por tecla sem rede, ranking puro exportado `filterAndRankShard` (exato -> prefixo -> fuzzy, (login lower, devId) ASC) com cap 5/15/20 e `truncated` honesto (regra 6), estados de dominio `need-more-chars | loading | ready | empty | no-shard | error` (aceite #5 — restricao de 2 chars e arquitetural, ADR-hospedagem), Zod na fronteira do manifest. **36/36 testes** (unit puro + estados com fetch mock que LANCA em request inesperado + integracao com servidor HTTP local e shard sintetico via `encodeSearchShard`); typecheck 5/5, lint 0, suite schema 351 + pipeline 793 + web 36.
+- **FUZZY PROPRIO, NAO FUSE.JS — DECISAO MEDIDA:** Fuse.js implementado primeiro, medido em 30 amostras no shard sintetico de 23.005 entradas: media 52ms / p99 78ms — ACIMA do teto de 50ms do aceite #3. Pior caso estrutural: num shard `ab` com query `abc`, o bitap casa 2/3 em TODAS as 23k entradas e ordena 23k scores por tecla. Matcher proprio (Levenshtein de 2 linhas na janela de prefixo `q.length + maxErrors`, 30% da query, minimo 1 erro) mede ~2ms. Fuse.js removido do package.json (sem dep morta). O aceite permite "ou equivalente".
+- **Criterio #3 medido:** media **6.67ms / p99 11.00ms** por tecla sobre 23.005 entradas (30 amostras); carga inicial (fetch+decode) 66.7ms, custo unico.
+- **Desvio do filesHint:** `src/lib/` em vez de `lib/` — o verify da task (`pnpm --filter web test src/lib/search.test.ts`) conflita com o filesHint; verify e executavel, venceu (tsconfig `rootDir: src` intacto).
+- L7 completa: 3/3 (search-codec, dev-shards e agora o cliente de busca do frontend).
+
+---
+
 ## GU-702 — Indice de busca estatico particionado por prefixo de login
 **Data:** 2026-08-18 · **Agent:** data-engineer · **Evidencia:** docs/progress/github-universe/GU-702/
 
@@ -169,13 +180,13 @@ Formato:
 | L4 — Classificacao | GU-401 a GU-406 | 6/6 | Dados |
 | L5 — Espacializacao | GU-501 a GU-504 | 2/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
-| L7 — Artefatos estaticos | GU-701 a GU-703 | 2/3 | Dados |
+| L7 — Artefatos estaticos | GU-701 a GU-703 | 3/3 | Dados + Interface |
 | L8 — Motor 3D | GU-801 a GU-810 | 0/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **33/76** (+2 DEFERRED) | |
+| **Total** | | **34/76** (+2 DEFERRED) | |
 
 ## Gates
 
