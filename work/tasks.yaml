@@ -1205,7 +1205,13 @@ tasks:
       - pnpm --filter @gu/universe test src/render/Stars.test.ts
     filesHint:
       - packages/universe/src/render/Stars.tsx
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-804
+    completedAt: 2026-08-20T14:40:00-03:00
+    riskNotes:
+      - "Aceite #5 (60fps) impossivel de medir em jsdom (sem GPU/frames) — delegado a GU-808 (Playwright headless), documentado no cabecalho do teste. Medido em jsdom: sync de 1M estrelas ~1.2s, zero realocacao, 123 draw calls."
+      - "Contrato GPU para GU-805: metricMass/metricRecent/metricImpact sao Uint32Array -> vertexAttribIPointer -> shader DEVE declara-los inteiros (uint/ivec) com GLSL3; colorClass/brightnessClass chegam como codigo cru u8 (nao normalizado); nomes dos atributos = nomes dos campos do tile."
+      - "1a execucao da suite completa teve 1 falha flaky no loader.test.ts (servidor HTTP real); 3 execucoes subsequentes 88/88. Observar no verify."
 
   - id: GU-805
     agent: graphics-engineer

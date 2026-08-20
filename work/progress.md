@@ -44,6 +44,16 @@ Formato:
 
 ---
 
+## GU-804 — Render de estrelas com InstancedMesh alimentado direto dos TypedArrays
+**Data:** 2026-08-20 · **Agent:** graphics-engineer · **Evidencia:** docs/progress/github-universe/GU-804/
+
+- `packages/universe/src/render/` (L8, 4/10): `StarPool` — pool de `InstancedMesh` por tile carregado (1 draw call por tile, aceite #3) com `InstancedBufferAttribute` sobre as MESMAS views do `DecodedTile` (zero-copia por IDENTIDADE, asserida em teste — `attribute.array === tile.position`); 7 atributos instanciados com nomes literais dos campos do tile (position/radius/colorClass/brightnessClass/metricMass/metricRecent/metricImpact — o contrato que o shader do GU-805 le); pool com slots livres LIFO (slot = mesh+geometry criados UMA vez; `instanceMatrix` StaticDrawUsage nunca realocado; free = `geometry.dispose()` — three r185 so deleta buffer GPU no dispose da geometria inteira, sem dispose por atributo); `frustumCulled=false` obrigatorio (esfera derivaria do instanceMatrix identidade); geometria de vertice = quad unitario com `corner`+`uv` SEM `position` (o nome pertence ao atributo instanciado). `Stars.tsx` = componente fino que sincroniza tiles->pool no useLayoutEffect (pool devolve MESMA lista quando nada muda -> bail out do setState) e monta `<primitive key={url}>`. Regra 6: tile > slotCapacity (8192) lanca `TILE_EXCEEDS_SLOT_CAPACITY` em pre-flight ATOMICO, duplicatas em `stats.skipped`, eventos + stats honestas. **88/88 testes no pacote** (75 anteriores verdes), typecheck 5/5, lint 0. **13 testes** com tiles sinteticos reais (`generateSyntheticTile` + `decodeTile` — regra #4): universo de **1.007.616 estrelas (123 tiles x 8192)**.
+- **Decisoes:** zero-copia por identidade provada em teste; `geometry.dispose()` no free para GPU acompanhar o conjunto em render; contrato GPU documentado para GU-805 (Uint32Array -> vertexAttribIPointer -> shader DEVE declarar inteiros com GLSL3; u8 cru nao normalizado); componente testado interceptando `react/jsx-runtime` (R3F v9 nao exporta group/primitive como runtime; reconciler real exige WebGL ausente em jsdom) — three roda SEM mock, so a renderizacao exige GPU.
+- **Aceite #5 (60fps) delegado:** jsdom nao mede fps — GU-808 (Playwright headless). Medido em jsdom: sync de 1M estrelas ~1.2s, zero realocacao em add/remove, 123 draw calls, ~130 MB bytesOnGpu.
+- L8: 4/10.
+
+---
+
 ## GU-703 — Cliente de busca com carga de shard sob demanda e fuzzy local
 **Data:** 2026-08-18 · **Agent:** frontend-engineer · **Evidencia:** docs/progress/github-universe/GU-703/
 
@@ -211,7 +221,7 @@ Formato:
 | L5 — Espacializacao | GU-501 a GU-504 | 4/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 3/3 | Dados + Interface |
-| L8 — Motor 3D | GU-801 a GU-810 | 3/10 | Universo |
+| L8 — Motor 3D | GU-801 a GU-810 | 4/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |

@@ -1,0 +1,52 @@
+# GU-804 — comandos executados (2026-08-20)
+
+## Verificação principal (task.verify)
+
+```
+$ pnpm --filter @gu/universe test src/render/Stars.test.ts
+> @gu/universe@0.0.0 test
+> vitest run "src/render/Stars.test.ts"
+Test Files  1 passed (1)
+     Tests  13 passed (13)
+```
+
+## Suíte completa do pacote
+
+```
+$ pnpm --filter @gu/universe test
+Test Files  7 passed (7)
+     Tests  88 passed (88)
+```
+
+## Typecheck — monorepo inteiro (pnpm -r, nunca --filter)
+
+```
+$ pnpm -r typecheck
+packages/config typecheck: Done
+packages/schema typecheck: Done
+packages/pipeline typecheck: Done
+packages/universe typecheck: Done
+apps/web typecheck: Done
+(5/5 limpos)
+```
+
+## Lint
+
+```
+$ pnpm --filter @gu/universe lint
+> eslint .   (0 problemas)
+```
+
+## Bench dentro do teste de 1M estrelas (jsdom, sem GPU)
+
+- Universo sintético: 123 tiles x 8192 = 1.007.616 estrelas via generateSyntheticTile
+  (mesmo codec de produção) + decodeTile (regra #4).
+- Sync completo ~1.2s (assert de sanidade < 30s); adição/remoção sem realocação
+  (mesmo instanceMatrix.array por identidade); 123 draw calls; bytesOnGpu ~130 MB.
+
+## Observação
+
+- FPS real (aceite #5) é impossível de medir em jsdom — critério delegado a GU-808
+  (Playwright headless), documentado no cabeçalho do teste.
+- 1ª execução da suíte completa do pacote teve 1 falha flaky no loader.test.ts (servidor
+  HTTP real); 3 execuções subsequentes passaram 88/88. Registrar para observação no verify.
