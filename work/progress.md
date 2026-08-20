@@ -34,6 +34,16 @@ Formato:
 
 ---
 
+## GU-803 — Selecao de tiles por frustum culling e screen-space error
+**Data:** 2026-08-20 · **Agent:** graphics-engineer · **Evidencia:** docs/progress/github-universe/GU-803/
+
+- `packages/universe/src/octree/` (L8, 3/10): `TileSelector` — o "cerebro" do LOD: `buildIndexTree` monta a arvore de bboxes do `tile_index.bin` (parse 100% via `decodeTileIndex` de @gu/schema, regra #4; parentes/filhos contiguos por (depth,x,y,z) asc com lower-bound lexicografico; erro geometrico = meia-diagonal por tile); `selectTiles` pura faz culling AABB x frustum pelo p-vertex (6 planos, zero alloc, compativel estrutural com `THREE.Frustum`) e refina enquanto `sse = worldSize*viewportHeight/(2*d*tan(fov/2)) > limiar` com `d` clampado por eixo (camera dentro da bbox => Infinity => refina); `TileSelector` orquestra grosso->fino (toLoad na ordem do indice), fallback do ancestral via contadores selDesc/loadedSelDesc (sai de render quando a subarvore fecha), unload fora do frustum + abort de loads em voo (aceite do GU-802), cooldown de falha (60 frames, 0 = retry por frame), stats honestas por frame e `TileSelectorError{code}` (HTTP/NETWORK/DECODE/NO_ROOT/NOT_INITIALIZED/NO_CAMERA). **75/75 testes no pacote** (GU-801/802 verdes), typecheck 5/5, lint 0. **19 testes** em servidor HTTP local com `tile_index.bin` REAL (encodeTileIndex do schema) + `generateSyntheticTile`: 6 criterios cobertos, bench de 7961 entradas (mediana < 2ms, teto CI 8ms), 6 mutacoes MORTAS.
+- **Decisoes:** guard defensivo NO_ROOT (1 raiz exata) e DECODE (>8 filhos por pai — impossivel no GU-601, so corrompido); p-vertex escalar em vez de `intersectsBox` do three (zero scratch); abort = estado neutro (re-desejado refaz o load via cache LRU), falha = cooldown mas tile permanece desejado — nunca esquecido em silencio (regra 6).
+- **Varias assercoes iniciais dos testes derivavam de matematica errada do enunciado** (specs nao tileavam a raiz, boxFrustum com convencao invertida, SSE subestimado): numeros reescritos com os planos REAIS do three (PerspectiveCamera 45/1/0.1/1000) calculados em node; o teste de ponta agora assere o comportamento medido, nao a intencao do autor.
+- L8: 3/10.
+
+---
+
 ## GU-703 — Cliente de busca com carga de shard sob demanda e fuzzy local
 **Data:** 2026-08-18 · **Agent:** frontend-engineer · **Evidencia:** docs/progress/github-universe/GU-703/
 
@@ -201,7 +211,7 @@ Formato:
 | L5 — Espacializacao | GU-501 a GU-504 | 4/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 3/3 | Dados + Interface |
-| L8 — Motor 3D | GU-801 a GU-810 | 2/10 | Universo |
+| L8 — Motor 3D | GU-801 a GU-810 | 3/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |

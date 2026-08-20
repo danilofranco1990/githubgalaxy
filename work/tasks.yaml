@@ -1184,7 +1184,11 @@ tasks:
       - pnpm --filter @gu/universe test src/octree/selection.test.ts
     filesHint:
       - packages/universe/src/octree/TileSelector.ts
-    status: TODO
+    status: DONE
+    evidencePath: docs/progress/github-universe/GU-803
+    completedAt: 2026-08-20T13:01:00-03:00
+    riskNotes:
+      - "Varias assercoes iniciais do teste derivavam de matematica errada do enunciado (geometria dos specs nao tileava a raiz, boxFrustum com convencao invertida do THREE, SSE subestimado a 10 de distancia). Corrigidas com os planos REAIS do three (PerspectiveCamera 45/1/0.1/1000) calculados em node. O teste de ponta de camera ficou ASSERTANDO o comportamento do three real, nao a intencao do autor."
 
   - id: GU-804
     agent: graphics-engineer

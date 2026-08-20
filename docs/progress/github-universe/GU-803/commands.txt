@@ -1,0 +1,60 @@
+GU-803 — commands (executado em 2026-08-20, Node 22.13.1, pnpm 10.32.1, Windows)
+
+$0 — preflight do execute-task
+  ls pnpm-workspace.yaml work/tasks.yaml -> ambos presentes
+  git status --porcelain -> vazio apos commit bec942f (remocao de docs/AUDIT_REPORT.html)
+  python backlog check -> "backlog OK - 77 tasks"
+  guardas: GU-803 status=TODO, dependsOn GU-802(DONE), slug=github-universe
+
+$1 — pnpm --filter @gu/universe typecheck (tsc --noEmit — vitest e cego a tipos)
+  Primeira passada: 38 erros TS em TileSelector.ts (noUncheckedIndexedAccess em typed
+  arrays: acessos "possibly undefined"; SelectionStats readonly mutada) + 4 erros no teste
+  (loader privado; catch com tipo void | TileSelectorError)
+  -> corrigidos: acessos com `arr[i]!` (convencao do barnes-hut.ts), stats montada no fim,
+     getter publico `tileLoader`, try/catch tipado no teste
+  -> tsc --noEmit limpo
+
+$2 — pnpm --filter @gu/universe test src/octree/selection.test.ts (verify oficial da task)
+  Primeira passada: 7 falhas — asserts derivados de matematica errada do enunciado:
+  - geometria dos especs: filhos nao tileavam a raiz e netos nao estavam sob (1,1,1);
+    corrigidos childSpec (celulas de 8) e grandchildSpec (celulas de 4, coords 2..3)
+  - boxFrustum com convencao invertida (dentro = n·p + c <= 0); alinhado ao THREE.Frustum
+  - visiveis da camera three real calculados com os PLANOS REAIS do three (script node
+    com PerspectiveCamera(45,1,0.1,1000)): 14 visiveis, 12 selecionados, 5 netos
+  - ordernacao DFS da pilha invertida para devolver o indice em ordem ascendente
+  - erro de mensagem: codigo NOT_INITIALIZED/NO_CAMERA incluido na mensagem
+  -> Test Files  1 passed (1)
+  -> Tests       19 passed (19)
+
+$3 — pnpm --filter @gu/universe test (suite do pacote — GU-801/802 nao podem quebrar)
+  -> Test Files  6 passed (6)
+  -> Tests       75 passed (75)
+
+$4 — pnpm --filter @gu/universe typecheck && pnpm lint
+  -> tsc limpo; eslint limpo
+
+$5 — pnpm -r typecheck (TODOS os pacotes — obrigatorio, vitest e cego a tipos)
+  -> packages/config | schema | universe | pipeline | apps/web: Done
+  -> exit 0
+
+$6 — pnpm -r test (suite completa)
+  -> packages/schema:   8 files, 351 tests passed
+  -> packages/universe: 6 files, 75 tests passed
+  -> packages/pipeline: 40 files, 820 passed + 2 skipped
+  -> apps/web:          1 file, 36 tests passed
+  Uma corrida individual do pacote universo apresentou 1 flake nao reproduzido em 8
+  rodadas subsequentes (todas 75/75) nem na suite completa; nao diagnosticado como
+  deterministico, sem relacao com a logica (timing de HTTP local sob paralelismo).
+
+$7 — mutacao spot-check (provas de que os testes protegem os criterios; arquivo restaurado
+     do backup apos cada mutacao, diff confirmou identico)
+  M1 sem frustum culling (tudo visivel)          -> 4 testes falham (MORTA)
+  M2 sem fallback do ancestral (desejado = folhas) -> 3 testes falham (MORTA)
+  M3 nunca abortar (ignorar signal)              -> ACEITE #4 falha (MORTA)
+  M4 cooldown sempre expirado (>= 0)             -> teste de cooldown falha (MORTA)
+  M5 SSE invertido (refinar se sse < limiar)     -> 11 testes falham (MORTA)
+  M6 guard NO_ROOT desligado                     -> 2 testes falham (MORTA)
+
+$8 — arquivos entregues
+  packages/universe/src/octree/TileSelector.ts   (38 KB)
+  packages/universe/src/octree/selection.test.ts (30 KB)
