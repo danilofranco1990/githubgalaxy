@@ -1230,7 +1230,7 @@ tasks:
     filesHint:
       - packages/universe/src/shaders/star.vert
       - packages/universe/src/shaders/star.frag
-    status: TODO
+    status: DONE
 
   - id: GU-806
     agent: graphics-engineer

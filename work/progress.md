@@ -1,4 +1,4 @@
-﻿# GitHub Universe — Progresso
+# GitHub Universe — Progresso
 
 Uma entrada por task concluida. Escrita ao fim de `/execute-task`, depois da evidencia gravada em `docs/progress/github-universe/<TASK-ID>/`.
 
@@ -51,6 +51,17 @@ Formato:
 - **Decisoes:** zero-copia por identidade provada em teste; `geometry.dispose()` no free para GPU acompanhar o conjunto em render; contrato GPU documentado para GU-805 (Uint32Array -> vertexAttribIPointer -> shader DEVE declarar inteiros com GLSL3; u8 cru nao normalizado); componente testado interceptando `react/jsx-runtime` (R3F v9 nao exporta group/primitive como runtime; reconciler real exige WebGL ausente em jsdom) — three roda SEM mock, so a renderizacao exige GPU.
 - **Aceite #5 (60fps) delegado:** jsdom nao mede fps — GU-808 (Playwright headless). Medido em jsdom: sync de 1M estrelas ~1.2s, zero realocacao em add/remove, 123 draw calls, ~130 MB bytesOnGpu.
 - L8: 4/10.
+
+---
+
+## GU-805 — Shaders de estrela com cor por classe e brilho por classe
+**Data:** 2026-08-21 · **Agent:** graphics-engineer · **Evidencia:** docs/progress/github-universe/GU-805/
+
+- `packages/universe/src/shaders/` (L8, 5/10): **vertex** (`star.vert.ts`) dimensiona o quad por `radius` e distancia (aceite #1, billboard em view space, `projectionMatrix[1][1]`, `uMinSize` piso), **fragment** (`star.frag.ts`) gera a cor de `colorClass` via `STAR_COLOR_TABLE` (aceite #2) e emissao/halo/pulso/raios/matte de `brightnessClass` (aceite #3/#4/#5/#6). Tabelas numericas GERADAS do TS (`star-tables.ts`) de `STAR_COLORS`/`BRIGHTNESS_PARAMS` — o shader nunca reescreve numero (regra #2); `star-seed.ts` deriva a fase da pulsacao `sin(time*freq+seed)` das metricas u32 da instancia (aceite #4 — sem devId na GPU, contrato GU-804); `star-sim.ts` espelha a matematica em TS puro para teste. **82/82 testes** nos shaders (star-tables 30 + star-seed 10 + star-sim ~24 + star-shader 17), suite do pacote inteiro 170/170 (GU-801..804 seguem verdes), typecheck 5/5, lint 0. `formatFloatGLSL` emite inteiros como `'500.'` (nao `'500.0'` — `.replace(/0+$/,'')` remove o ultimo zero) — `.` final impede `int` no contexto `float[]`.
+- **Aceite #7 (screenshot) e compilacao real do GLSL** ficam para GU-808 (Playwright headless): jsdom nao compila GLSL, a estrategia honesta e `star-sim.ts` (mirror 1:1) + assercao de string dos shaders. Documentado no header dos testes.
+- **Lint pre-existente corrigido**: `star-tables.ts` importava `BRIGHTNESS_CLASS` sem usar (aparecia so em comentarios) — import limpo. Nenhum outro arquivo de shader tocado fora do escopo.
+- **Contrato GPU respeitado**: `position` e INJETADO pelo three (redeclarar seria erro) — o shader so o usa (`vec4(position,1.0)`); metricas sao `uint` (Uint32Array -> `vertexAttribIPointer`, GLSL3); `corner`+`uv` do quad do GU-804.
+- L8: 5/10.
 
 ---
 
@@ -221,12 +232,12 @@ Formato:
 | L5 — Espacializacao | GU-501 a GU-504 | 4/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 3/3 | Dados + Interface |
-| L8 — Motor 3D | GU-801 a GU-810 | 4/10 | Universo |
+| L8 — Motor 3D | GU-801 a GU-810 | 5/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **48/76** (+2 DEFERRED) | |
+| **Total** | | **49/76** (+2 DEFERRED) | |
 
 ## Gates
 
