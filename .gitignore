@@ -27,6 +27,9 @@ out/
 # Configuracao local do opencode (agentes e comandos locais)
 .opencode/
 
+# Configuracao local de agents/skills (opencode)
+.agents/
+
 # Dados do pipeline (GH Archive baixado, tiles gerados)
 data/
 tmp/
