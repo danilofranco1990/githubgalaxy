@@ -1,5 +1,5 @@
 /**
- * Vertex shader da estrela (GU-805) — string GLSL ES 3.0, sem `#version`.
+ * Vertex shader da estrela (GU-805/GU-807) — string GLSL ES 3.0, sem `#version`.
  *
  * O three r185 prepende `#version 300 es` + o prefixo do programa (WebGLProgram.js):
  * `#define attribute in` / `#define varying out` (GLSL3), precision, os uniforms
@@ -26,6 +26,13 @@
  * `coronaSeedFromMetrics` deriva a fase da pulsacao das tres `uint` por instancia
  * (desvio do `devId` registrado em star-seed.ts — o contrato GU-804 nao carrega
  * devId na GPU). Mesma aritmetica do espelho TS `coronaSeedFromMetrics`.
+ *
+ * == GU-807: LOD por distancia ==
+ * Calcula nivel de LOD por instancia (SDD Secao 13) usando a distancia ja computada
+ * para o billboarding. Passa `vLodLevel` e `vLodBlend` ao fragment shader para
+ * cross-fade sem pop visivel. O LOD NAO afeta o billboarding (a perspectiva ja
+ * encolhe naturalmente); o efeito visual e no fragment shader (qualidade do corona,
+ * raios, pulsacao).
  */
 
 import { buildQuadScaleTableGLSL } from './star-tables.js';
@@ -61,6 +68,46 @@ float coronaSeedFromMetrics(uint mass, uint recent, uint impact) {
   return float(hashU32(h) & 0xFFFFFFu) / 16777216.0 * 6.28318530718;
 }
 
+// GU-807: Resolve nivel de LOD a partir da distancia.
+// thresholds = vec4(5000, 1000, 200, 50)
+// Returns 0..4 (0=MAX_DETAIL mais proximo, 4=POINT mais distante).
+// Monotonicidade: distancia crescente -> LOD level cresce.
+int resolveLodLevel(float dist, vec4 thresholds) {
+  if (dist <= thresholds.w) return 0;
+  if (dist <= thresholds.z) return 1;
+  if (dist <= thresholds.y) return 2;
+  if (dist <= thresholds.x) return 3;
+  return 4;
+}
+
+// GU-807: Cross-fade entre niveis adjacentes.
+// margin vem de uniform (evita literal no shader).
+// Returns blend factor [0,1]: 0=no nivel atual, 1=proximo nivel (maior distancia).
+// Zonas de transicao sao [threshold, threshold+margin] (one-sided).
+float resolveLodBlend(float dist, vec4 thresholds, int lodLevel, float margin) {
+  // Transicao MAX_DETAIL -> FULL_SHADER: faixa [thresholds.w, thresholds.w+margin]
+  if (lodLevel == 0) {
+    float lo = thresholds.w;
+    return clamp((dist - lo) / margin, 0.0, 1.0);
+  }
+  // Transicao FULL_SHADER -> SHADER_CORONA: faixa [thresholds.z, thresholds.z+margin]
+  if (lodLevel == 1) {
+    float lo = thresholds.z;
+    return clamp((dist - lo) / margin, 0.0, 1.0);
+  }
+  // Transicao SHADER_CORONA -> SPRITE_GLOW: faixa [thresholds.y, thresholds.y+margin]
+  if (lodLevel == 2) {
+    float lo = thresholds.y;
+    return clamp((dist - lo) / margin, 0.0, 1.0);
+  }
+  // Transicao SPRITE_GLOW -> POINT: faixa [thresholds.x, thresholds.x+margin]
+  if (lodLevel == 3) {
+    float lo = thresholds.x;
+    return clamp((dist - lo) / margin, 0.0, 1.0);
+  }
+  return 0.0;
+}
+
 in vec3 corner;
 in float radius;
 in float colorClass;
@@ -71,11 +118,19 @@ in uint metricImpact;
 
 uniform float uSizeScale;
 uniform float uMinSize;
+// GU-807: Limites de distancia para os 4 limiares do LOD (SDD Secao 13).
+// vec4(5000, 1000, 200, 50)
+uniform vec4 uLodDistances;
+// GU-807: Margem de cross-fade em UA (default 100).
+uniform float uLodCrossfadeMargin;
 
 out vec2 vUv;
 out float vColorCode;
 out float vBrightnessCode;
 out float vSeed;
+// GU-807: Nivel de LOD e blend para o fragment shader.
+out float vLodLevel;
+out float vLodBlend;
 
 void main() {
   vUv = uv;
@@ -91,6 +146,11 @@ void main() {
   float projScale = projectionMatrix[1][1];
   float distanceToCamera = max(1e-4, -mvPosition.z);
   float ndcSize = sizeWorld * projScale / distanceToCamera;
+
+  // GU-807: Calcula LOD por instancia e passa ao fragment shader.
+  int lodLevel = resolveLodLevel(distanceToCamera, uLodDistances);
+  vLodLevel = float(lodLevel);
+  vLodBlend = resolveLodBlend(distanceToCamera, uLodDistances, lodLevel, uLodCrossfadeMargin);
 
   gl_Position = projectionMatrix * mvPosition;
   gl_Position.xy += corner.xy * ndcSize * gl_Position.w;

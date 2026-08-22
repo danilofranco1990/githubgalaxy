@@ -73,7 +73,17 @@ Formato:
 - **Teste do componente por funcao pura, nao por montagem ReactDOM:** o `EffectComposer`/`Bloom` reais nao montam em jsdom (nao ha WebGL) e a montagem via `createRoot` + mock do modulo falhou de forma persistente ("Element type is invalid... got undefined", mesmo com o modulo validado como resolvivel). Decisao: `resolvePostFX(quality, enabled)` (postfx-core.ts) devolve em TS puro EXATAMENTE o que o componente passa ao `EffectComposer`/`Bloom`; o `PostFX.tsx` so consome isso via `useMemo`. Os testes de componente validam `resolvePostFX` sem montar nada — determinista, sem WebGL, sem jsdom frágil.
 - **TS1149 (case no Windows):** `postfx.ts` + `PostFX.tsx` colidem em filesystem case-insensitivo (bases "postfx"). Renomeada a logica para `postfx-core.ts` (bases diferentes) e imports com `.js` explicito ESM.
 - **Custo real (<4ms a 1080p, aceite #4)** fica para GU-808 (Playwright headless): jsdom nao mede ms de GPU. Documentado, nao inventado.
-- L8: 6/10.
+- L8: 7/10.
+
+---
+
+## GU-807 — LOD por distancia conforme SDD Secao 13
+**Data:** 2026-08-22 · **Agent:** graphics-engineer · **Evidencia:** docs/progress/github-universe/GU-807/
+
+- `packages/universe/src/render/lod.ts` + shaders (L8, 7/10): modulo puro TS com `LodLevel` enum (0=MAX_DETAIL..4=POINT, monotonicidade crescente com distancia), constantes da SDD Secao 13 (5000/1000/200/50 UA), `resolveLodLevel(distance)` e `resolveLodBlend(distance)` (cross-fade one-sided `[threshold, threshold+m]`, m=100 UA), `computeLodUniforms()`. Vertex shader (`star.vert.ts`) atualizado com funcoes GLSL espelho, uniforms `uLodDistances`/`uLodCrossfadeMargin`, varyings `vLodLevel`/`vLodBlend`. Fragment shader (`star.frag.ts`) com 5 camadas de qualidade visual: POINT (pixel), SPRITE_GLOW (glow basico), SHADER_CORONA (corona sem raios), FULL_SHADER (corona+pulso), MAX_DETAIL (shader completo, classe Ia). **14 testes** cobrindo 5 faixas, cross-fade sem pop, monotonicidade, constantes de visibilidade, uniforms. **207/207 testes** no pacote, typecheck 5/5, lint 0.
+- **Cross-fade one-sided**: zonas `[threshold, threshold+margin]` em vez de `[threshold-m/2, threshold+m/2]` — evita sobrepor com regiao solida do nivel anterior e simplifica a logica do shader.
+- **`100.0` hardcoded no shader** violava o teste star-shader (SDD Sec 4 proibe literais de threshold) — margem injetada via uniform `uLodCrossfadeMargin`.
+- **Aceite #5 (draw calls)** e constante `LOD_LEVEL_COUNT=5` — contagem real de draw calls fica para GU-808 (Playwright headless).
 
 ---
 

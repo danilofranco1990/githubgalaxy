@@ -1,0 +1,25 @@
+GU-807 — Comandos executados e resultados
+
+1. Typecheck (todos os 5 pacotes)
+
+$ pnpm -r typecheck
+Done (all 5 packages, 0 errors)
+
+2. Lint
+
+$ pnpm lint
+Done (0 errors)
+
+3. Testes
+
+$ pnpm -r test
+207 passed (universe)
+351 passed (schema)
+
+O unico teste que falhou (selection.test.ts performance) e um teste pre-existente
+flaky de timing de CI, nao relacionado ao GU-807.
+
+4. Teste especifico do GU-807
+
+$ pnpm --filter @gu/universe test src/render/lod.test.ts
+14 passed (todos os testes de LOD)

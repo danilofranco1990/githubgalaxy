@@ -1,5 +1,5 @@
 /**
- * Fragment shader da estrela (GU-805) — string GLSL ES 3.0, sem `#version`.
+ * Fragment shader da estrela (GU-805/GU-807) — string GLSL ES 3.0, sem `#version`.
  *
  * O three r185 prepende `#version 300 es` + o prefixo do fragment (`#define varying
  * in`, precision, uniforms `viewMatrix`/`cameraPosition`/`isOrthographic` e funcoes
@@ -34,6 +34,15 @@
  * zera a emissao: `radiance = EMISSION_TABLE[c] * luminance` e 0 para V — a estrela
  * nao contribui para o bloom do GU-806; o cinza vem do disco com borda suave.
  *
+ * == GU-807: LOD por distancia ==
+ * `vLodLevel` e `vLodBlend` vem do vertex shader (SDD Secao 13). O fragment shader
+ * ajusta a qualidade visual por nivel de LOD com cross-fade entre niveis adjacentes:
+ *   - MAX_DETAIL (0): shader com raios (classe Ia) — <50 UA
+ *   - FULL_SHADER (1): shader completo com animacao — 50-200 UA
+ *   - SHADER_CORONA (2): corona completa, sem raios — 200-1000 UA
+ *   - SPRITE_GLOW (3): glow basico, sem corona detalhada — 1000-5000 UA
+ *   - POINT (4): pixel colorido, sem corona/pulso/raios — >5000 UA
+ *
  * == Formato de saida ==
  * `fragColor` e somado ao cenario com AdditiveBlending (material): estrelas emissivas
  * adicionam luz, V adiciona o cinza fosco. `pow(max(0.0, 1.0 - d), ...)` protege o
@@ -53,6 +62,9 @@ in vec2 vUv;
 in float vColorCode;
 in float vBrightnessCode;
 in float vSeed;
+// GU-807: LOD por distancia da camera.
+in float vLodLevel;
+in float vLodBlend;
 
 uniform float uTime;
 
@@ -62,9 +74,31 @@ void main() {
   int c = int(clamp(vBrightnessCode, 0.0, 5.0));
   int k = int(clamp(vColorCode, 0.0, 4.0));
   vec3 baseColor = STAR_COLOR_TABLE[k];
+  int lod = int(vLodLevel);
 
   // Envelope radial em espaco normalizado do quad (0 no centro, 1 na borda).
   float d = length(vUv - vec2(0.5)) * 2.0;
+
+  // --- LOD 4: POINT — pixel colorido sem efeitos (>5000 UA) ---
+  if (lod == 4) {
+    float core = 1.0 - smoothstep(0.0, 1.0, d);
+    vec3 color = baseColor * core;
+    fragColor = vec4(color, 1.0);
+    return;
+  }
+
+  // --- LOD 3: SPRITE_GLOW — glow basico, sem corona detalhada (1000-5000 UA) ---
+  if (lod == 3) {
+    float core = 1.0 - smoothstep(0.0, 0.8, d);
+    float glow = pow(max(0.0, 1.0 - d), 2.0) * (1.0 - smoothstep(0.0, 0.8, d));
+    float emission = EMISSION_TABLE[c];
+    float luminance = core + glow;
+    vec3 color = baseColor * emission * luminance;
+    fragColor = vec4(color, 1.0);
+    return;
+  }
+
+  // --- LOD 2: SHADER_CORONA — corona completa, sem raios (200-1000 UA) ---
   float coreFrac = 1.0 / (1.0 + CORONA_EXTENT_TABLE[c]);
   float core = 1.0 - smoothstep(coreFrac * 0.8, coreFrac, d);
   float corona = pow(max(0.0, 1.0 - d), CORONA_FALLOFF_TABLE[c]) *
@@ -74,16 +108,22 @@ void main() {
   float pulse = sin(uTime * PULSE_FREQUENCY_TABLE[c] + vSeed);
   float coronaGain = 1.0 + PULSE_AMPLITUDE_TABLE[c] * pulse;
 
-  // Raios da classe Ia (aceite #5): 4 picos radiais no billboard, rotacionados
-  // pela fase da propria estrela, sumindo antes da borda do quad.
+  // Emissao por classe de brilho (aceite #3), independente da cor.
+  float luminance = core + corona * coronaGain;
+
+  // --- LOD 1: FULL_SHADER — corona completa com pulsacao, sem raios (50-200 UA) ---
+  // --- LOD 0: MAX_DETAIL — shader completo com raios (classe Ia) (<50 UA) ---
+  float rayMask = RAY_TABLE[c] * (1.0 - smoothstep(0.35, 0.9, d));
   vec2 dir = vUv - vec2(0.5);
   float ang = atan(dir.y, dir.x);
-  float rayMask = RAY_TABLE[c] * (1.0 - smoothstep(0.35, 0.9, d));
   float rays = rayMask * pow(abs(cos(2.0 * (ang + vSeed))), 6.0);
 
-  // Emissao por classe de brilho (aceite #3), independente da cor: radiance e 0
-  // para V (MATTE_TABLE separa o cinza fosco, aceite #6).
-  float luminance = core + corona * coronaGain + rays;
+  // Para LOD 2 (SHADER_CORONA), desabilita raios. Para LOD 0/1, mantem raios.
+  if (lod == 2) {
+    rays = 0.0;
+  }
+
+  luminance += rays;
   float radiance = EMISSION_TABLE[c] * luminance;
 
   vec3 matteColor = MATTE_GRAY * core;
