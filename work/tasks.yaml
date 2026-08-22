@@ -1246,7 +1246,7 @@ tasks:
       - pnpm --filter @gu/universe test src/render/postfx.test.ts
     filesHint:
       - packages/universe/src/render/PostFX.tsx
-    status: TODO
+    status: DONE
 
   - id: GU-807
     agent: graphics-engineer

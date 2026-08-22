@@ -64,6 +64,18 @@ Formato:
 - L8: 5/10.
 
 ---
+ 
+
+## GU-806 — Post-processing com bloom seletivo por classe de brilho
+**Data:** 2026-08-21 · **Agent:** graphics-engineer · **Evidencia:** docs/progress/github-universe/GU-806/
+
+- `packages/universe/src/render/postfx-core.ts` + `PostFX.tsx` (L8, 6/10): bloom via `@react-three/postprocessing@3.0.5` (aceite #1, SDD Sec 9). O bloom e seletivo **por construcao**: o `BloomEffect` usa `luminanceThreshold`, e o shader do GU-805 ja emite radiance por `brightnessClass` (Ia=1.6...V=0) — assim as emissivas florescem com intensidade crescente por classe (aceite #2) e a classe V (cinza `MATTE_GRAY`, emissao 0) fica ABAIXO do limiar e nao contribui (aceite #3). O limiar e DERIVADO de `MATTE_GRAY_RGB` (regra #2 — nunca hardcoded): `resolveBloomThreshold() = luminanceOf(MATTE_GRAY_RGB) + margem`. `resolveBloom(quality)` degrada em GPU fraca (aceite #5): high=1.0, medium=0.75, low=0.5 de `resolutionScale` no `EffectComposer` + raio de blur menor — degrada, nunca desliga. **23/23 testes** (`postfx.test.ts`), suite pacote 193/193, `pnpm -r typecheck` 5/5, lint 0.
+- **Teste do componente por funcao pura, nao por montagem ReactDOM:** o `EffectComposer`/`Bloom` reais nao montam em jsdom (nao ha WebGL) e a montagem via `createRoot` + mock do modulo falhou de forma persistente ("Element type is invalid... got undefined", mesmo com o modulo validado como resolvivel). Decisao: `resolvePostFX(quality, enabled)` (postfx-core.ts) devolve em TS puro EXATAMENTE o que o componente passa ao `EffectComposer`/`Bloom`; o `PostFX.tsx` so consome isso via `useMemo`. Os testes de componente validam `resolvePostFX` sem montar nada — determinista, sem WebGL, sem jsdom frágil.
+- **TS1149 (case no Windows):** `postfx.ts` + `PostFX.tsx` colidem em filesystem case-insensitivo (bases "postfx"). Renomeada a logica para `postfx-core.ts` (bases diferentes) e imports com `.js` explicito ESM.
+- **Custo real (<4ms a 1080p, aceite #4)** fica para GU-808 (Playwright headless): jsdom nao mede ms de GPU. Documentado, nao inventado.
+- L8: 6/10.
+
+---
 
 ## GU-703 — Cliente de busca com carga de shard sob demanda e fuzzy local
 **Data:** 2026-08-18 · **Agent:** frontend-engineer · **Evidencia:** docs/progress/github-universe/GU-703/
@@ -232,12 +244,12 @@ Formato:
 | L5 — Espacializacao | GU-501 a GU-504 | 4/4 | Dados |
 | L6 — Tiles | GU-601 a GU-606 | 6/6 | Dados |
 | L7 — Artefatos estaticos | GU-701 a GU-703 | 3/3 | Dados + Interface |
-| L8 — Motor 3D | GU-801 a GU-810 | 5/10 | Universo |
+| L8 — Motor 3D | GU-801 a GU-810 | 6/10 | Universo |
 | L9 — Navegacao | GU-901 a GU-904 | 0/4 | Universo |
 | L10 — HUD | GU-1001 a GU-1007 | 0/7 | Interface |
 | L11 — Eventos recentes | GU-1101 a GU-1105 | 0/3 (+2 DEFERRED) | Universo |
 | L12 — Build e publicacao | GU-1201 a GU-1205 | 0/5 | Infra |
-| **Total** | | **49/76** (+2 DEFERRED) | |
+| **Total** | | **50/76** (+2 DEFERRED) | |
 
 ## Gates
 

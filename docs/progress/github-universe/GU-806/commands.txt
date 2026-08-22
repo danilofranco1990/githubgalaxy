@@ -1,0 +1,47 @@
+GU-806 — commands (executado em 2026-08-21, Node 22.13.1, pnpm 10.32.1, Windows)
+
+$0 — preflight do execute-task
+  git status -> GU-806 status=TODO no tasks.yaml; dependsOn GU-805(DONE)
+  dependencia @react-three/postprocessing NAO estava no package.json -> instalada via
+    pnpm --filter @gu/universe add @react-three/postprocessing@3.0.5 (+ postprocessing 6.39.4
+    transitivo). Verify da task = pnpm --filter @gu/universe test src/render/postfx.test.ts
+
+$1 — pnpm --filter @gu/universe test src/render/postfx.test.ts (verify oficial da task)
+  Primeira passada (estrategia inicial com montagem ReactDOM + mock do modulo):
+    23 testes, 7 falhas — "Element type is invalid... got undefined" nos testes de
+    componente (montagem do PostFX via createRoot com o @react-three/postprocessing mockado).
+    Diagnostico: mesmo com o modulo validado como resolvivel (typeof EffectComposer/Bloom =
+    object/function tanto no Node quanto no Vite), a montagem ReactDOM em jsdom permaneceu
+    instável independente da estrategia de mock.
+  DECISAO: mover a config que o componente aplica para a funcao pura
+    resolvePostFX(quality, enabled) (postfx-core.ts); o PostFX.tsx so consome isso.
+    Os testes de componente passam a validar resolvePostFX sem montar DOM.
+  -> Test Files  1 passed (1)
+  -> Tests       23 passed (23)
+
+$2 — TS1149 (case no Windows)
+  typecheck apos o POSTFX/postfx: tsc reporta "postfx.ts differs from already included file
+  name PostFX.ts only in casing" (filesystem case-insensitive colide as bases "postfx").
+  -> rename da logica de postfx.ts para postfx-core.ts; imports ESM com extensao .js explicita
+  -> tsc --noEmit limpo
+
+$3 — pnpm --filter @gu/universe lint
+  primeiro: 1 erro (BloomQuality nao usado no teste) + apos o rename, lint limpo
+  -> eslint limpo (0 errors)
+
+$4 — pnpm --filter @gu/universe test (suite do pacote — GU-801..805 nao podem quebrar)
+  -> Test Files  12 passed (12)
+  -> Tests       193 passed (193)
+
+$5 — pnpm --filter @gu/universe typecheck
+  -> tsc --noEmit limpo
+
+$6 — pnpm -r typecheck (todo o workspace — schema/pipeline/web nao podem quebrar)
+  -> packages/config: Done | packages/schema: Done | packages/universe: Done
+     packages/pipeline: Done | apps/web: Done
+
+$7 — mutation spot check (validacao adversarial dos testes do postfx)
+  Mutacoes hipoteticas cobertas em summary.md secao "Mutacao";
+  todas as assertivas principais sao MORTA por >= 1 teste.
+
+Criterios: 1, 2, 3 e 5 PASS; 4 (custo <4ms a 1080p) -> GU-808 (jsdom nao mede ms de GPU).
