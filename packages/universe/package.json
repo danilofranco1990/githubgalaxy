@@ -11,6 +11,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:perf": "node test/perf/perf.spec.js",
     "lint": "eslint ."
   },
   "dependencies": {
@@ -23,11 +24,13 @@
   },
   "devDependencies": {
     "@gu/config": "workspace:*",
+    "@playwright/test": "^1.62.1",
     "@types/node": "^26.1.2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.185.0",
     "jsdom": "^26.1.0",
+    "playwright": "^1.62.1",
     "typescript": "^5.7.3",
     "vitest": "^4.1.10"
   }
