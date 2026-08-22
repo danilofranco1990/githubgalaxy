@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auditoria técnica — GitHub Galaxy</title>
+  <style>
+    :root{--bg:#0f172a;--panel:#172033;--line:#334155;--text:#e2e8f0;--muted:#94a3b8;--critical:#991b1b;--high:#9a3412;--medium:#854d0e;--low:#0e7490;--good:#166534;--accent:#38bdf8}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}header,main{max-width:1280px;margin:auto;padding:28px}header{border-bottom:1px solid var(--line)}h1{margin:0 0 6px;font-size:2rem}h2{margin-top:38px}h3{margin-top:24px}.muted{color:var(--muted)}nav{position:sticky;top:0;z-index:2;padding:12px max(18px,calc((100% - 1224px)/2));background:#0f172aee;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}nav a{margin-right:15px;color:#7dd3fc;text-decoration:none}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,.callout{padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.score{font-size:1.75rem;font-weight:800;color:#7dd3fc}.risk{border-left:4px solid #fb7185}.ok{border-left:4px solid #4ade80}.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.72rem;font-weight:800;white-space:nowrap}.critical{background:var(--critical)}.high{background:var(--high)}.medium{background:var(--medium)}.low{background:var(--low)}.good{background:var(--good)}table{width:100%;border-collapse:collapse;background:var(--panel);font-size:.9rem}th,td{padding:10px;vertical-align:top;text-align:left;border:1px solid var(--line)}th{background:#1e293b}code{color:#bae6fd;word-break:break-word}li{margin:6px 0}@media(max-width:700px){header,main{padding:18px}nav{overflow:auto;white-space:nowrap}table{font-size:.8rem}}
+  </style>
+</head>
+<body>
+<header>
+  <h1>Auditoria técnica — GitHub Galaxy</h1>
+  <div class="muted">22 de agosto de 2026 · Branch <code>feat/gu-001-scaffold-monorepo</code> · Commit <code>4824346</code> · Escopo completo</div>
+</header>
+<nav><a href="#sumario">Sumário</a><a href="#findings">Achados</a><a href="#contrato">Contrato e pipeline</a><a href="#render">Render</a><a href="#privacidade">Privacidade e release</a><a href="#validacao">Validação</a><a href="#plano">Plano</a></nav>
+<main>
+  <section id="sumario">
+    <h2>Sumário executivo</h2>
+    <div class="callout risk"><strong>Veredicto: pré-produção — 4,7/10.</strong> A fundação de contrato, codec e recuperação de dados é boa, mas o produto ainda não pode ser publicado: um pedido de opt-out não remove artefatos estáticos antigos, a ingestão incremental pode abandonar lacunas, e o caminho de renderização público não monta estrelas nem shaders. Esta conclusão é estática e de testes locais; nenhum ambiente Cloudflare/R2 público foi encontrado para exploração.</div>
+    <div class="grid" style="margin-top:16px"><div class="card"><div class="score">6,5</div>Contrato</div><div class="card"><div class="score">4,5</div>Pipeline</div><div class="card"><div class="score">3,5</div>Render</div><div class="card"><div class="score">3,5</div>Privacidade</div><div class="card"><div class="score">5,0</div>Release</div><div class="card"><div class="score">5,0</div>Testes</div></div>
+    <p class="muted">Metodologia: leitura de ADRs, task backlog e código; três lanes independentes (contrato/pipeline, render/cliente, privacidade/release), revisão cruzada adversarial e execução local de typecheck/testes. O worktree já estava sujo em <code>package.json</code>, <code>packages/universe/package.json</code>, lockfile e artefatos de performance; essas alterações foram preservadas e não atribuídas à auditoria.</p>
+  </section>
+
+  <section id="findings"><h2>Achados priorizados</h2>
+    <table><thead><tr><th>#</th><th>Severidade</th><th>Área</th><th>Evidência</th><th>Impacto e ação</th></tr></thead><tbody>
+      <tr><td>1</td><td><span class="badge critical">CRÍTICO</span></td><td>Privacidade</td><td><code>classify/opt-out.ts:247-278</code> só remove do Postgres; <code>tile/publish.ts:473-488</code> retém versões antigas; <code>cli.ts:956-986,1006-1086</code> constrói shards de detalhe e busca separadamente.</td><td>URLs versionadas antigas podem continuar expondo uma pessoa após opt-out. Criar purge/tombstone de ID para tiles, detalhes e busca já publicados — ou revogar acesso às versões antigas — e provar o fluxo fim a fim.</td></tr>
+      <tr><td>2</td><td><span class="badge high">ALTO</span></td><td>Ingestão</td><td><code>ingest/orchestrator.ts:147-157</code> usa <code>MAX(target)</code> sem status; <code>cli.ts:274-286</code> começa após ele; <code>orchestrator.ts:356-368</code> continua após falha/404.</td><td>Uma hora falha, uma posterior passa e a próxima execução <code>--since-last</code> não retorna à lacuna. Usar watermark contíguo e fila de pendências; testar A falha, B sucesso, próxima execução reprocessa A.</td></tr>
+      <tr><td>3</td><td><span class="badge high">ALTO</span></td><td>Render</td><td><code>Canvas.tsx:35-42</code> monta somente <code>Skybox</code>; <code>Stars.tsx</code> não é montado; <code>StarPool.ts:257-263</code> usa material branco placeholder.</td><td>O caminho público não entrega estrelas, LOD, shader ou PostFX apesar de tarefas GU-805/806/807 constarem como DONE. Integrar <code>Stars</code>, tile state e ShaderMaterial no Canvas e testar a cena real.</td></tr>
+      <tr><td>4</td><td><span class="badge high">ALTO</span></td><td>Contrato de render</td><td><code>shaders/star.vert.ts:127-153</code> calcula <code>vLodBlend</code>; <code>star.frag.ts:61-134</code> o declara, mas nunca o usa.</td><td>Não há cross-fade nos limites de LOD prometidos. Aplicar blend entre caminhos adjacentes e incluir asserção de simulação/screenshot de regressão.</td></tr>
+      <tr><td>5</td><td><span class="badge high">ALTO</span></td><td>Métrica</td><td><code>schema.sql:28-35</code> declara <code>UInt16</code>; <code>parser.ts:190-200,252-260</code> limita <code>distinct_size</code> a 65.535; MVs somam o valor truncado.</td><td>Push grande subconta commits, ranking e classificação de forma irreversível. Migrar para UInt32/UInt64 ou bloquear/publicar cobertura incompleta no manifest e no gate.</td></tr>
+      <tr><td>6</td><td><span class="badge high">ALTO</span></td><td>Publicação</td><td><code>build-universe.ts:855-880</code> publica tiles/index/manifest/latest; detalhe e busca são CLIs avulsas.</td><td>Uma versão pode expor tiles sem detalhes/busca equivalentes ou com posições defasadas. Gerar uma versão única, validar/upload todos os artefatos e mover um único ponteiro ao fim.</td></tr>
+      <tr><td>7</td><td><span class="badge medium">MÉDIO</span></td><td>Opt-out</td><td><code>classify/opt-out.ts:188-304</code> emite múltiplos DELETEs sem transação explícita.</td><td>Falha intermediária deixa remoção parcial e sem estado operacional auditável. Executar em transação, registrar erro e testar falha injetada por etapa.</td></tr>
+      <tr><td>8</td><td><span class="badge medium">MÉDIO</span></td><td>CI</td><td><code>.github/workflows/ci.yml:70-77</code> só executa filtros afetados; não há <code>pnpm -r typecheck/test/build</code>.</td><td>Interações globais e mudanças de raiz/configuração podem escapar do gate. Manter filtro rápido, mas adicionar gate global obrigatório e build/perf antes do release.</td></tr>
+      <tr><td>9</td><td><span class="badge medium">MÉDIO</span></td><td>Integração S3</td><td><code>tile/publish.test.ts:658-673</code> faz probe de MinIO e pode pular; CI não sobe compose/MinIO.</td><td>Publicação real não é protegida no CI; host lento pode produzir falso skip. Rodar job de integração com MinIO e tornar indisponibilidade visível quando o teste for obrigatório.</td></tr>
+      <tr><td>10</td><td><span class="badge medium">MÉDIO</span></td><td>Performance</td><td><code>selection.test.ts:701-712</code> exige mediana &lt;2 ms, mas permite máximo &lt;8 ms.</td><td>A meta por frame é fracamente garantida; picos ainda podem afetar render. Definir baseline de hardware/driver e medir cena real, não só teste sintético.</td></tr>
+      <tr><td>11</td><td><span class="badge medium">MÉDIO</span></td><td>Segurança local</td><td><code>infra/docker/compose.yml:36-38,71-76,91-96</code> publica serviços em todas as interfaces; <code>.env.example</code> documenta credenciais previsíveis.</td><td>Dados e MinIO locais podem ficar acessíveis na LAN se o firewall permitir. Vincular a <code>127.0.0.1</code> e exigir credenciais locais explícitas.</td></tr>
+      <tr><td>12</td><td><span class="badge medium">MÉDIO</span></td><td>Release</td><td>GU-1202, GU-1204 e GU-1205 estão TODO; não há workflow de deploy/R2, runbook nem consumo/rollback verificáveis.</td><td>Não há evidência para liberar R2/Pages, CORS, ausência de listagem, custo ou rollback. Manter lançamento bloqueado até os gates produzirem evidência.</td></tr>
+    </tbody></table>
+  </section>
+
+  <section id="contrato"><h2>Contrato e pipeline</h2>
+    <p>O contrato é uma das áreas mais sólidas: o codec é único em <code>@gu/schema</code>, valida layout, versão, comprimento e little-endian; há fixtures de bytes literais, evitando a cegueira de um round-trip simétrico. O worker também reutiliza o decoder compartilhado. A cobertura de commits do formato novo do GH Archive tem gate explícito, e há reparo de ingestão/MVs documentado.</p>
+    <p>Essas proteções não compensam o cursor incremental não contíguo nem a perda de precisão de <code>distinct_size</code>. Ambos afetam o dado que alimenta classificação e artefatos. O contador de clamps atual vai apenas para log local; não chega ao checkpoint, manifest ou gate de release.</p>
+  </section>
+
+  <section id="render"><h2>Renderização e cliente</h2>
+    <p>Há bons componentes isolados: <code>TileLoader</code> implementa LRU, abort, deduplicação e fallback de worker; <code>TileSelector</code> trata erros de índice/rede e usa frustum/SSE; <code>StarPool</code> libera buffers, e o fallback WebGL2 é SSR-safe e acessível. Contudo, eles não estão conectados ao Canvas público neste estado.</p>
+    <p><code>apps/web</code> ainda é placeholder e suas tarefas de HUD/boot são TODO; isso não foi contado como defeito de código. Já as tarefas de shader/LOD marcadas DONE não têm aceitação fim a fim demonstrada.</p>
+  </section>
+
+  <section id="privacidade"><h2>Privacidade, entrega e release</h2>
+    <p>O build aplica opt-out antes da espacialização, e <code>latest.json</code> é atualizado apenas após tiles, índice e manifest da nova versão. Detail shards e busca consultam <code>in_universe = true</code>. Isso protege a nova versão, mas não a representação estática prévia: o próprio contrato de privacidade requer a pessoa fora de mapa, busca e detalhes, e as versões antigas permanecem acessíveis até retenção.</p>
+    <div class="callout ok"><strong>Limite da evidência:</strong> nenhum bucket R2/Pages configurado foi encontrado no repositório. Portanto não há alegação de exposição externa já medida; há uma falha confirmada no desenho de consistência e retenção que bloqueia o lançamento.</div>
+  </section>
+
+  <section id="validacao"><h2>Validação executada</h2>
+    <ul><li><code>pnpm -r typecheck</code>: passou nos cinco workspaces que possuem typecheck.</li><li><code>pnpm -r test</code>: schema passou com 351 testes; universe passou com 207 testes; pipeline terminou com 818 aprovados, 3 ignorados e 1 falha. A integração <code>src/tile/publish.test.ts:712</code> excedeu o timeout de 5 s neste ambiente.</li><li>O revisor confirmou que o teste de integração pode ser ignorado quando o probe MinIO falha e que CI não fornece MinIO; logo esse caminho não está protegido de forma confiável.</li><li>Estado das tasks: 53 DONE, 22 TODO, 2 DEFERRED. Itens TODO foram tratados como risco de readiness, não como defeito implementado.</li></ul>
+  </section>
+
+  <section id="plano"><h2>Plano de ação</h2>
+    <h3>Imediato — bloqueadores de lançamento</h3><ol><li>Corrigir opt-out para purgar/tombstone versões publicadas de tiles, detalhe e busca; teste E2E deve verificar URLs antigas e novas.</li><li>Substituir <code>MAX(target)</code> por watermark contíguo + reprocessamento de lacunas.</li><li>Unificar publicação de tiles, busca e detalhe com versão única e ponteiro final único.</li><li>Montar o render real no Canvas e cumprir ou reabrir formalmente GU-805/806/807.</li></ol>
+    <h3>Curto prazo</h3><ol><li>Migrar tamanho de commit para UInt32/UInt64 e propagar qualquer limitação a coverage/manifest.</li><li>Transacionar opt-out e adicionar recuperação/auditoria de falhas.</li><li>Adicionar CI global, build e job MinIO obrigatório; estabilizar o timeout do teste reproduzível.</li><li>Restringir portas Docker a loopback e remover defaults privilegiados.</li></ol>
+    <h3>Médio prazo</h3><ol><li>Concluir GU-1201/1202/1204/1205 com runbook, deploy, validação externa de CORS/listagem, rollback e alertas de free tier.</li><li>Definir benchmark da cena real com assets locais/pinados e baseline de hardware para LOD/FPS.</li><li>Implementar HUD e disclosure de snapshot/cobertura conforme backlog antes de expor dados ao público.</li></ol>
+  </section>
+  <p class="muted">Auditoria estática/read-only. Nenhuma alteração de aplicação foi realizada; este relatório é o único artefato criado.</p>
+</main>
+</body>
+</html>
