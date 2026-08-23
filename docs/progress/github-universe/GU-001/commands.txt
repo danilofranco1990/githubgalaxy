@@ -1,0 +1,190 @@
+GU-001 — comandos executados e resultados
+Data: 2026-07-29
+Ambiente: Windows 11, Node v22.13.1, pnpm 10.32.1, TypeScript 5.9.3
+
+Nota: verificacao sempre com `pnpm -r`, nunca `pnpm --filter`. Rodar so o pacote
+alterado passa verde enquanto quem depende dele quebrou.
+
+================================================================================
+0) PREFLIGHT
+================================================================================
+
+$ git status --porcelain
+  (vazio — arvore limpa)
+
+$ Test-Path pnpm-workspace.yaml
+  False   <- esperado: GU-001 e a task que cria o marcador do monorepo
+
+$ Test-Path work/tasks.yaml
+  True
+
+$ python -c "<sanidade do backlog: ids unicos, dependsOn valido, campos obrigatorios>"
+  backlog OK - 76 tasks
+  slug: github-universe
+
+$ node -v ; pnpm -v
+  v22.13.1
+  10.32.1
+
+RESULTADO: preflight PASS
+
+================================================================================
+1) pnpm install
+================================================================================
+
+$ pnpm install
+  Scope: all 6 workspace projects
+  Lockfile is up to date, resolution step is skipped
+  Already up to date
+  Done in 533ms using pnpm v10.32.1
+
+RESULTADO: PASS — 6 projetos (5 pacotes + raiz) reconhecidos pelo workspace.
+
+================================================================================
+2) pnpm -r typecheck   [criterios 2 e 7]
+================================================================================
+
+$ pnpm -r typecheck
+  Scope: 5 of 6 workspace projects
+  packages/config typecheck$ tsc --noEmit
+  packages/config typecheck: Done
+  packages/schema typecheck$ tsc --noEmit
+  packages/schema typecheck: Done
+  packages/pipeline typecheck$ tsc --noEmit
+  packages/universe typecheck$ tsc --noEmit
+  packages/universe typecheck: Done
+  packages/pipeline typecheck: Done
+  apps/web typecheck$ tsc --noEmit
+  apps/web typecheck: Done
+  EXIT=0
+
+RESULTADO: PASS — os 5 pacotes aparecem com Done. "5 of 6" porque o 6o projeto do
+workspace e a raiz, que nao define script `typecheck` proprio (ela delega via -r).
+
+================================================================================
+3) tsc --showConfig  — a base esta REALMENTE aplicada?   [criterio 4]
+================================================================================
+
+$ cd packages/schema && npx tsc --showConfig | <extrai compilerOptions relevantes>
+  strict                    = True
+  noUncheckedIndexedAccess  = True
+  target                    = es2022
+  moduleResolution          = bundler
+
+RESULTADO: PASS — configuracao RESOLVIDA (nao o texto do arquivo) contem as 4 opcoes
+exigidas. Prova que o `extends "@gu/config/tsconfig.base.json"` resolveu.
+
+================================================================================
+4) TESTE NEGATIVO — os flags estritos sao aplicados de fato?   [criterio 5]
+================================================================================
+
+Motivo: typecheck verde sobre placeholders de uma linha nao distingue "base aplicada"
+de "extends falhou em silencio e caiu no default do tsc". So um erro esperado prova.
+
+$ cat > packages/schema/src/__negcheck.ts
+  const xs: number[] = [1]
+  export const y: number = xs[0]
+
+$ pnpm -r typecheck
+  packages/schema typecheck: src/__negcheck.ts(2,14): error TS2322:
+    Type 'number | undefined' is not assignable to type 'number'.
+
+  ^ esse erro so existe com noUncheckedIndexedAccess ativo.
+
+$ rm packages/schema/src/__negcheck.ts
+$ pnpm -r typecheck
+  (verde novamente, 5 pacotes Done)
+
+RESULTADO: PASS — falhou quando devia falhar.
+
+================================================================================
+5) apps/api ausente e protocolo workspace   [criterios 3 e 6]
+================================================================================
+
+$ test -d apps/api
+  OK: apps/api ausente        <- ADR-20260728-hospedagem: nao existe servidor
+
+$ grep -rn '"@gu/[a-z]*": "[^w]' --include=package.json apps packages
+  OK: nenhuma dep interna em semver
+
+$ ls -la apps/web/node_modules/@gu/
+  config   -> .../packages/config
+  schema   -> .../packages/schema
+  universe -> .../packages/universe
+
+RESULTADO: PASS — deps internas resolvem por symlink de workspace, nao por registry.
+
+================================================================================
+6) .gitignore   [criterio 8]
+================================================================================
+
+$ git check-ignore -q <path>   (para cada caminho)
+  node_modules/x                           IGNORED
+  apps/web/.next/x                         IGNORED
+  packages/schema/dist/x                   IGNORED
+  .env                                     IGNORED
+  data/gharchive/2026-01-01-0.json.gz      IGNORED
+
+$ git check-ignore -q pnpm-lock.yaml
+  rastreavel OK   <- lockfile NAO e ignorado, e versionado de proposito
+
+RESULTADO: PASS — cobertura ja existia; `.gitignore` nao foi alterado por esta task.
+
+================================================================================
+7) Estado final da arvore
+================================================================================
+
+$ git status --porcelain -uall
+  ?? .npmrc
+  ?? apps/web/package.json
+  ?? apps/web/src/index.ts
+  ?? apps/web/tsconfig.json
+  ?? package.json
+  ?? packages/config/README.md
+  ?? packages/config/package.json
+  ?? packages/config/src/index.ts
+  ?? packages/config/tsconfig.base.json
+  ?? packages/config/tsconfig.json
+  ?? packages/pipeline/package.json
+  ?? packages/pipeline/src/index.ts
+  ?? packages/pipeline/tsconfig.json
+  ?? packages/schema/package.json
+  ?? packages/schema/src/index.ts
+  ?? packages/schema/tsconfig.json
+  ?? packages/universe/package.json
+  ?? packages/universe/src/index.ts
+  ?? packages/universe/tsconfig.json
+  ?? pnpm-lock.yaml
+  ?? pnpm-workspace.yaml
+
+21 arquivos novos, zero modificados, zero residuo do teste negativo.
+
+================================================================================
+NAO EXECUTADO — registrado para nao parecer cobertura
+================================================================================
+
+- `pnpm -r test`  : roda, exit 0, mas NENHUM pacote define script `test` ainda.
+                    Nao executa teste algum. Vitest entra em GU-003 (TDD).
+- `pnpm lint`     : nao existe. Script deliberadamente nao criado — um `lint` que so
+                    faz echo marca verde sem verificar nada. Entra em GU-008.
+- `pnpm -r build` : script da raiz existe, nenhum pacote define `build`. Idem.
+
+  ^^^ ERRADO. Corrigido pelo /verify-task em 2026-07-29 (ver verify.md secao 2).
+
+  O "Idem" acima remetia a linha do `pnpm -r test` e afirmava, por implicacao, que
+  `pnpm -r build` tambem sai 0 em silencio. Nao sai:
+
+$ pnpm -r build ; echo EXIT=$?
+  Scope: 5 of 6 workspace projects
+   ERR_PNPM_RECURSIVE_RUN_NO_SCRIPT  None of the selected packages has a "build" script
+  EXIT=1
+
+  O pnpm trata `test` e `build` de forma diferente: ausencia de `test` e tolerada,
+  ausencia de `build` e erro. Ou seja, `pnpm build` na raiz esta QUEBRADO hoje.
+
+  Nao viola criterio de aceite (`build` nao esta na lista de aceite nem em task.verify)
+  e nao mudou o veredito, mas era uma afirmacao falsa numa secao cujo proposito e ser
+  honesta sobre o que nao foi verificado. Erro mantido visivel de proposito.
+
+  Follow-up: FOLLOWUP prazo=GU-008 sev=MEDIO — decidir entre remover o script `build`
+  da raiz ou dar a cada pacote um `build` real, antes que o CI herde o comando quebrado.

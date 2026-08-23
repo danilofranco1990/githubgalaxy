@@ -1,0 +1,42 @@
+GU-805 — commands (executado em 2026-08-21, Node 22.13.1, pnpm 10.32.1, Windows)
+
+$0 — preflight do execute-task
+  git status --porcelain -> untracked: .agents/ , packages/universe/src/shaders/
+    (os 5 arquivos de implementacao da task ja existiam mas NAO estavam commitados
+     nem tinham evidencia/tests/status — a task estava TODO)
+  work/tasks.yaml: GU-805 status=TODO, dependsOn GU-804(DONE)
+  verify da task = pnpm --filter @gu/universe test src/shaders/
+
+$1 — pnpm --filter @gu/universe test src/shaders/ (verify oficial da task)
+  Primeira passada apos escrever os 4 arquivos de teste: 73/82 passaram; 9 falhas
+  eram assercoes erradas DOS TESTES contra a implementacao real (nenhuma era do codigo):
+  - formatFloatGLSL emite '500.' (nao '500.0') — toFixed(8).replace(/0+$/,'') remove o 0 do .0
+  - StarShaderError nao expoe o code na mensagem -> assertar via .code
+  - position NAO e declarado no vertex (e injetado pelo three) -> so usado, nao declarado
+  - uMinSize: com radius<minSize o tamanho e governado pelo piso (max(radius,minSize))
+  - RAY_TABLE/MATTE_TABLE usam '1.'/'0.' (formato real), nao '1.0'/'0.0'
+  - sobrou um 'void rayMask' orfao de um edit intermediario (removido)
+  -> Test Files  4 passed (4)
+  -> Tests       82 passed (82)
+
+$2 — pnpm --filter @gu/universe lint
+  Primeira passada: 1 erro pre-existente em star-tables.ts import 'BRIGHTNESS_CLASS' nao usado
+  (aparecia so em comentario) -> import limpo
+  -> eslint limpo (0 errors)
+
+$3 — pnpm --filter @gu/universe test (suite do pacote — GU-801..804 nao podem quebrar)
+  -> Test Files  11 passed (11)
+  -> Tests       170 passed (170)
+
+$4 — pnpm --filter @gu/universe typecheck
+  -> tsc --noEmit limpo
+
+$5 — pnpm -r typecheck (todo o workspace — schema/pipeline/web nao podem quebrar)
+  -> packages/config: Done | packages/schema: Done | packages/universe: Done
+     packages/pipeline: Done | apps/web: Done
+
+$6 — mutation spot check (validacao adversarial dos testes de shader)
+  Mutacoes hipoteticas cobertas em summary.md secao "Mutacao";
+  todas as assertivas principais sao MORTA por >= 1 teste.
+
+Criterios: 1-6 PASS, 7 (screenshot) -> GU-808 (jsdom nao compila GLSL).

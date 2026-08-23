@@ -1,0 +1,55 @@
+# GU-304 — comandos e resultados
+
+Ambiente: POSTGRES_PORT=5434 PGPORT=5434 (stack local remapeado — ver summary.md).
+Docker: universe-clickhouse/postgres/minio healthy.
+
+## 1. Typecheck (5/5)
+
+pnpm -r typecheck
+  packages/config  Done
+  packages/schema  Done
+  packages/pipeline  Done  (1 erro de tipo em sync-orgs.test.ts corrigido nesta sessao)
+  packages/universe  Done
+  apps/web  Done
+
+## 2. Lint
+
+pnpm lint
+  0 problemas (3 erros corrigidos: unused vars em sync-repos.ts, sync-orgs.test.ts, sync-metrics.test.ts)
+
+## 3. Suites do GU-304 — com integracao real (48/48)
+
+pnpm --filter @gu/pipeline test src/aggregate/sync-repos.test.ts src/aggregate/sync-orgs.test.ts src/aggregate/sync-metrics.test.ts --no-cache
+  Test Files  3 passed (3)
+       Tests  48 passed (48)
+  (integracao: repos 4/4, orgs 13/13 com CH+PG reais, metrics 15/15 com DROP PARTITION do 14o mes)
+
+Trace do bug do teste de repos (probe real no ClickHouse antes do fix):
+  mv_repo_stars  -> 4 repos (601..604) OK
+  mv_repo_commits_monthly -> 601/602/604 com commits OK
+  names via argMaxMerge + IN -> 'owner/repo_601' ... (eventos carregavam nome generico;
+  prefixo 'owner' nao existia em devs -> 4 unresolved). Fix: repoName literal nos helpers.
+
+## 4. Suite cheia do pipeline (294/294, sequencial)
+
+pnpm --filter @gu/pipeline test --no-cache --maxWorkers=1
+  Test Files  20 passed (20)
+       Tests  294 passed (294)
+  Duration 218.89s — incl. todas as integracoes CH+PG e as suites do GU-303/204/205.
+
+Observado: rodadas PARALELAS do vitest derrubam beforeAll (60s timeout) das suites de
+integracao sob carga do Docker daemon (mv, sync-devs, sync-repos, migrate, partitions,
+language-worker, orchestrator, checkpoint, coverage — conjunto varia por rodada).
+Flakiness pre-existente documentada em GU-107/109/204/303; isolado e sequencial: verde.
+
+## 5. Suite completa do monorepo (601/601, sequencial)
+
+pnpm -r test --no-cache --maxWorkers=1
+  packages/schema   Test Files 6 passed | Tests 307 passed (307)
+  packages/pipeline Test Files 20 passed | Tests 294 passed (294)
+  Exit 0
+
+## 6. Estado da arvore apos a sessao
+
+git status: somente arquivos do GU-304 (3 novos syncs + migration 007 + cli/index) —
+probes temporarios removidos (probe-sync-repos.mts no root e em src/).

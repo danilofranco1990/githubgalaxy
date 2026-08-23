@@ -1,0 +1,44 @@
+# GU-405 — comandos executados e resultados
+
+Preflight:
+$ git status --porcelain          # vazio (arvore limpa)
+$ python backlog sanity check     # backlog OK - 77 tasks
+
+Verificacao da task (verify da task):
+$ pnpm --filter @gu/pipeline test src/classify/nebulas.test.ts
+  Test Files  1 passed (1)
+  Tests       23 passed (23)
+
+Monorepo completo (pnpm -r, nao --filter):
+$ pnpm -r typecheck
+  packages/config, schema, universe, pipeline, apps/web: Done (4/4 + web)
+
+$ pnpm -r test
+  packages/schema: 6 files, 307 passed (307)
+  packages/pipeline: 27 files, 490 passed | 1 skipped (491)
+
+$ pnpm lint
+  packages/config, schema, universe, pipeline, apps/web: Done
+
+Mutacoes de saneamento (arquivo restaurado apos cada uma):
+1) blocklist neutra: sed 'if (options.blocklist.has(...))' -> 'if (false && ...)'
+   -> suite FALHA (exit 1)  [restaurado]
+2) topN: candidates.slice(0, topN) -> slice(0, topN + 1)
+   -> 1 teste FALHA (23 tests: 1 failed | 22 passed)  [restaurado]
+
+$ git status --porcelain          # vazio (apos restauracao)
+
+Inspecao estatica (git show 31cd0a5 --stat):
+  infra/postgres/migrations/012_nebulas.sql  (46 linhas, tabela nebulas + idx)
+  packages/pipeline/src/classify/nebulas.ts      (624 linhas)
+  packages/pipeline/src/classify/nebulas.test.ts (680 linhas, 23 testes)
+  packages/pipeline/src/cli.ts                   (subcommand classify-nebulas,
+                                                  parseNebulasArgs, runClassifyNebulas)
+  packages/pipeline/src/enrich/coverage.test.ts  (lista de migrations + 012)
+  packages/pipeline/src/index.ts                 (export * from classify/nebulas)
+
+Contrato consumidor ja existente (GU-005, intocado):
+  packages/schema/src/manifest.ts — ManifestNebulaSchema, total_nebulas,
+  nebulas_included, validacao de recorte (included > total e length != included rejeitam)
+
+Estado final: arvore limpa, suite verde, evidencia escrita.

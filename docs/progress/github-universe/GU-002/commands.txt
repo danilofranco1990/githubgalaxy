@@ -1,0 +1,188 @@
+GU-002 — comandos executados e resultados
+Data: 2026-07-29
+Ambiente: Windows 11, Node v22.13.1, pnpm 10.32.1, TypeScript 5.9.3
+Branch: feat/gu-001-scaffold-monorepo (GU-001 ainda nao mergeado em main)
+
+================================================================================
+0) PREFLIGHT
+================================================================================
+
+$ test -f pnpm-workspace.yaml ; test -f work/tasks.yaml
+  pnpm-workspace.yaml OK
+  tasks.yaml OK
+
+$ git status --porcelain
+  (vazio — arvore limpa)
+
+$ python -c "<sanidade do backlog>"
+  backlog OK - 76 tasks
+  slug: github-universe
+
+$ <guardas>
+  GU-002 status = TODO           (!= DONE, ok)
+  dependsOn = [GU-001] -> DONE   (ok)
+
+RESULTADO: preflight PASS
+
+================================================================================
+1) task.verify DECLARADO
+================================================================================
+
+$ pnpm --filter @gu/schema typecheck
+  > @gu/schema@0.0.0 typecheck C:\...\packages\schema
+  > tsc --noEmit
+  (sem output)
+  FILTER_EXIT=0
+
+================================================================================
+2) O QUE O CLAUDE.md EXIGE  (task.verify e insuficiente — ver achado 1)
+================================================================================
+
+$ pnpm -r typecheck
+  Scope: 5 of 6 workspace projects
+  packages/config typecheck: Done
+  packages/schema typecheck: Done
+  packages/pipeline typecheck: Done
+  packages/universe typecheck: Done
+  apps/web typecheck: Done
+  RECURSIVE_EXIT=0
+
+Os dois NAO divergiram. Mas ver o achado 1 do summary.md: nao divergem hoje porque
+pipeline/universe/web sao placeholders. `--filter` num pacote de CONTRATO e o pior
+lugar possivel para esse comando.
+
+================================================================================
+3) CONFERENCIA DE HEX CONTRA A FONTE  [criterios 3, 4, 5]
+================================================================================
+
+Motivo: os criterios 3-5 sao transcricao de 16 valores hex de duas tabelas do SDD.
+Revisar a olho nao pega troca de digito. Script extraiu os hex das tabelas do SDD
+Secao 2 e Secao 3 e comparou com constants.ts.
+
+$ python -c "<extrai hex do SDD e compara com constants.ts>"
+
+  SDD Secao 2 — entradas: 11
+    JavaScript   #f7df1e  OK
+    TypeScript   #3178c6  OK
+    Python       #3776ab  OK
+    Rust         #dea584  OK
+    Go           #00add8  OK
+    Java         #b07219  OK
+    C++          #f34b7d  OK
+    Ruby         #701516  OK
+    PHP          #4F5D95  OK      <- maiusculas preservadas como no SDD
+    Swift        #ffac45  OK
+    Outras       #a1a1aa  OK      <- mapeado para a chave `other`
+
+  SDD Secao 3 — entradas: 5
+    Ana azul                 #3b82f6  OK
+    Ana branca               #e2e8f0  OK
+    Gigante amarela          #facc15  OK
+    Gigante laranja          #f97316  OK
+    Supergigante vermelha    #dc2626  OK
+
+  unknown #52525b (ADR-atribuicao-de-linguagem): OK
+  TILE_MAGIC 0x47554e49: OK
+  TILE_SCHEMA_VERSION = 2: OK
+
+  hex em constants.ts sem fonte no SDD/ADR: nenhum
+  RESULTADO: todos os hex conferem com a fonte
+
+$ <contagem>
+  GALAXY_COLORS entradas: 12      (11 do SDD + unknown)
+  STAR_COLORS entradas: 5
+  interfaces em entities.ts: ['Star','Galaxy','Planet','Moon','Org','BlackHole']
+
+RESULTADO: PASS — 16/16 hex conferem, zero hex inventado.
+
+================================================================================
+4) REGRA INVIOLAVEL #2 — nenhum limiar nesta task
+================================================================================
+
+$ grep -nE '\b(100|499|500|1999|2000|9999|10000|10_000|2_000|49|50|199|200)\b' \
+    packages/schema/src/constants.ts packages/schema/src/entities.ts
+  nenhum limiar de classificacao presente
+
+$ grep -A3 "u8   color_class" docs/adrs/ADR-20260728-tiles-binarios-octree.md
+  u8   color_class[N]      0=ana_azul 1=ana_branca 2=gigante_amarela
+                           3=gigante_laranja 4=supergigante_vermelha
+  u8   brightness_class[N] 0=Ia 1=Ib 2=II 3=III 4=IV 5=V
+
+RESULTADO: PASS — ordem de COLOR_CLASS e BRIGHTNESS_CLASS bate com o encoding u8
+do ADR. Limiares ficam para GU-003.
+
+================================================================================
+5) CRITERIO 7 VERIFICADO POR CONSUMO REAL, NAO POR LEITURA
+================================================================================
+
+Motivo: "tudo exportado no index.ts" lido no arquivo prova que a linha existe, nao
+que outro pacote consegue importar. Um `export *` de arquivo com extensao errada
+(.ts em vez de .js sob moduleResolution bundler+ESM) falharia so no consumidor.
+
+Arquivo-probe TEMPORARIO em packages/pipeline/src/__probe.ts importando os 16
+simbolos de '@gu/schema' (6 interfaces + Vec3 + 4 tipos + 6 constantes):
+
+$ pnpm --filter @gu/pipeline exec tsc --noEmit
+  PROBE_OK: todos os 16 exports resolvem de @gu/schema por outro pacote
+
+REVERSAO (probe toca packages/pipeline, fora do escopo de GU-002):
+$ rm packages/pipeline/src/__probe.ts
+$ git checkout -- packages/pipeline/package.json
+$ pnpm install
+$ git status --porcelain -uall
+   M packages/schema/src/index.ts
+  ?? packages/schema/src/constants.ts
+  ?? packages/schema/src/entities.ts
+
+RESULTADO: PASS — so os 3 arquivos de GU-002 na arvore, zero residuo do probe.
+
+================================================================================
+6) ENDIANNESS DO TILE_MAGIC — correcao de comentario
+================================================================================
+
+O comentario original dizia: "GUNI em ASCII, little-endian como u32". Impreciso da
+forma exata que o CLAUDE.md lista como armadilha.
+
+$ python -c "<decompoe 0x47554e49 nos dois byte orders>"
+  bytes MSB-first:     47 55 4E 49 = GUNI
+  bytes em disco (LE): 49 4E 55 47 = INUG
+
+O tile e little-endian, entao o hexdump mostra INUG, nao GUNI. Quem esperasse GUNI
+concluiria que o writer esta errado e inverteria o endianness — inversao que o teste
+de round-trip NAO pega (encode e decode erram juntos).
+
+Comentario reescrito com os dois byte orders explicitos. Ver FOLLOWUP prazo=GU-004.
+
+================================================================================
+7) ESTADO FINAL
+================================================================================
+
+$ git status --porcelain -uall
+   M packages/schema/src/index.ts
+   M work/progress.md
+   M work/tasks.yaml
+  ?? docs/progress/github-universe/GU-002/commands.txt
+  ?? docs/progress/github-universe/GU-002/summary.md
+  ?? packages/schema/src/constants.ts
+  ?? packages/schema/src/entities.ts
+
+$ pnpm -r typecheck
+  EXIT=0
+
+================================================================================
+NAO EXECUTADO — registrado para nao parecer cobertura
+================================================================================
+
+- `pnpm -r test`  : NENHUM teste existe ainda. Vitest entra em GU-003 (TDD). Esta
+                    task nao tem teste automatizado nenhum: e um arquivo de tipos e
+                    constantes, e a verificacao real dele e `tsc` + a conferencia de
+                    hex contra a fonte (secao 3). Nao ha assercao versionada.
+- `pnpm lint`     : script nao existe (GU-008).
+- `pnpm -r build` : sai 1 (`ERR_PNPM_RECURSIVE_RUN_NO_SCRIPT`), pendencia herdada de
+                    GU-001 — ver FOLLOWUP prazo=GU-008 sev=MEDIO no verify.md de GU-001.
+
+LACUNA QUE ESTA TASK DEIXA ABERTA: nada impede que um hex de constants.ts seja
+editado para um valor errado. A conferencia da secao 3 foi feita uma vez, por script
+ad-hoc, e nao esta versionada como teste. Um teste que compare GALAXY_COLORS/
+STAR_COLORS com os valores das tabelas do SDD fecharia isso — candidato natural para
+GU-003, que ja traz o Vitest.

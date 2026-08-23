@@ -1,0 +1,16 @@
+
+> githubgalaxy@0.0.0 lint C:\Users\Danilo\Documents\Projetos\githubgalaxy
+> pnpm -r lint
+
+Scope: 5 of 6 workspace projects
+packages/config lint$ eslint .
+packages/config lint: Done
+packages/schema lint$ eslint .
+packages/schema lint: Done
+packages/universe lint$ eslint .
+packages/pipeline lint$ eslint .
+packages/universe lint: Done
+packages/pipeline lint: Done
+apps/web lint$ eslint .
+apps/web lint: Done
+lint exit: 0

@@ -1,0 +1,17 @@
+
+> githubgalaxy@0.0.0 pipeline C:\Users\Danilo\Documents\Projetos\githubgalaxy
+> pnpm --filter @gu/pipeline cli "classify-stars"
+
+
+> @gu/pipeline@0.0.0 cli C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> tsx src/cli.ts "classify-stars"
+
+[classify-stars] iniciando (page-size 50000)
+[classify-stars] varredura do zero (primeiro run)
+[classify-stars] pagina 1: 607 devs (607 acumulados, 607 alterados, 0 corretos), cursor 311917810
+[classify-stars] run concluido: 607 varridos, 607 alterados, 0 ja corretos (385ms)
+classify-stars ok (1 paginas, 385ms)
+  devs: 607 varridos (607 alterados, 0 ja corretos)
+  cor: dwarf_blue=607, dwarf_white=0, giant_yellow=0, giant_orange=0, supergiant_red=0
+  brilho: Ia=0, Ib=0, II=0, III=0, IV=0, V=607
+  cursor: 311917810 (retomada de 0)

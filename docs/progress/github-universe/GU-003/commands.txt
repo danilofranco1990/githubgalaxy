@@ -1,0 +1,237 @@
+GU-003 — comandos executados e resultados
+Data: 2026-07-29
+Ambiente: Windows 11, Node v22.13.1, pnpm 10.32.1, TypeScript 5.9.3, Vitest 4.1.x
+Branch: feat/gu-001-scaffold-monorepo
+
+================================================================================
+0) PREFLIGHT — FALHOU NA PRIMEIRA TENTATIVA
+================================================================================
+
+$ git status --porcelain
+   M packages/schema/src/index.ts
+   M work/progress.md
+   M work/tasks.yaml
+  ?? docs/progress/github-universe/GU-002/
+  ?? packages/schema/src/constants.ts
+  ?? packages/schema/src/entities.ts
+
+ARVORE SUJA -> PARADA. O /execute-task exige arvore limpa e GU-002 estava inteiro
+sem commit. Reportado ao usuario, que escolheu commitar GU-002 primeiro.
+
+$ git add -A ; git commit -m "feat(schema): entidades e constantes do universo (GU-002)"
+  (8 arquivos)
+
+$ git status --porcelain
+  (vazio)
+
+$ test -f pnpm-workspace.yaml ; test -f work/tasks.yaml
+  marcador OK ; tasks.yaml OK
+
+$ python -c "<sanidade do backlog>"
+  backlog OK - 76 tasks
+  slug: github-universe
+
+$ <guardas>
+  GU-003 status = TODO           (!= DONE, ok)
+  dependsOn = [GU-002] -> DONE   (ok)
+
+$ grep -rn "FOLLOWUP prazo=GU-003" docs/progress/github-universe/*/verify.md | grep "[ ]"
+  3 itens em aberto, 2 sev=ALTO + 1 sev=MEDIO -> obrigacao desta task
+  (regra de cobranca: sev=ALTO vencido e nao fechado = FAIL da task)
+
+RESULTADO: preflight PASS na segunda tentativa.
+
+================================================================================
+1) TDD — RED antes de existir implementacao
+================================================================================
+
+$ pnpm --filter @gu/schema test
+  FAIL  src/classification.test.ts [ src/classification.test.ts ]
+  Error: Cannot find module './classification.js' imported from
+         .../packages/schema/src/classification.test.ts
+  Test Files  1 failed | 2 passed (3)
+       Tests  27 passed (27)
+
+constants.test.ts e entities.test.ts ja passavam aqui: testam codigo de GU-002,
+que ja existia. So classification.test.ts falhou, por ausencia do modulo.
+
+================================================================================
+2) GREEN depois da implementacao
+================================================================================
+
+$ pnpm --filter @gu/schema test      # o que task.verify declara
+   Test Files  3 passed (3)
+        Tests  75 passed (75)
+  EXIT=0
+
+$ pnpm -r test --no-cache            # o que o CLAUDE.md exige
+  Scope: 5 of 6 workspace projects
+  packages/schema test:  Test Files  3 passed (3)
+  packages/schema test:       Tests  75 passed (75)
+  EXIT=0
+
+$ pnpm -r typecheck                  # vitest NAO checa tipos — passo separado
+  Scope: 5 of 6 workspace projects, 5 pacotes Done
+  EXIT=0
+
+CONTAGEM: 75 testes em 3 arquivos. Primeira suite do projeto (GU-001 e GU-002
+tinham zero). `--filter` e `-r` nao divergiram nos testes.
+
+================================================================================
+3) MUTACAO DOS LIMIARES — os testes de fronteira tem dente?
+================================================================================
+
+Duas mutacoes do executor + duas escolhidas por este contexto, de proposito mais
+sutis: off-by-one no OPERADOR, nao no numero. E o erro que um teste frouxo passa.
+
+$ <colorClass: 500 -> 501>
+  FAIL colorClass(500) === giant_yellow
+  AssertionError: expected 'dwarf_white' to be 'giant_yellow'
+  FAIL fronteira 499/500: dwarf_white -> giant_yellow
+  Tests  2 failed | 73 passed (75)                                        MORTA
+
+$ <brightnessClass: 10 -> 11>
+  AssertionError: expected 'IV' to be 'III'
+  Tests  2 failed | 73 passed (75)                                        MORTA
+
+$ <colorClass: `< 2000` -> `<= 2000`>        # mutacao propria deste contexto
+  × fronteira 1999/2000: giant_yellow -> giant_orange
+  AssertionError: expected 'giant_yellow' to be 'giant_orange'
+  Tests  2 failed | 73 passed (75)                                        MORTA
+
+$ <brightnessClass: `>= 200` -> `> 200`>     # mutacao propria deste contexto
+  × fronteira 199/200: II -> Ib
+  AssertionError: expected 'II' to be 'Ib'
+  Tests  2 failed | 73 passed (75)                                        MORTA
+
+Todas restauradas. 75/75 verde.
+
+RESULTADO: 4/4 mortas. Os testes de fronteira falham quando devem falhar.
+
+================================================================================
+4) CRITERIO 5 — TODAS as fronteiras exigidas estao presentes?
+================================================================================
+
+Conferido por grep, valor a valor, no arquivo de teste:
+
+  cor:     99 (1)  100 (1)  499 (1)  500 (1)  1999 (1)  2000 (1)  9999 (1)  10000 (2)
+  brilho:  0 (2)   1 (1)    9 (1)    10 (1)   49 (1)    50 (1)    199 (1)   200 (1)
+           499 (1) 500 (2)
+
+As 8 fronteiras de cor e as 10 de brilho exigidas pelo critério: todas presentes.
+
+CRITERIO 6 (independencia):
+  classification.test.ts:106  describe('independencia entre cor e brilho ...')
+  :108  expect(colorClass(10000)).toBe('supergiant_red')
+  :109  expect(brightnessClass(0)).toBe('V')
+  + teste seguinte cobre o exemplo inverso do SDD (ana azul em supernova)
+
+CRITERIO 7 (pureza):
+$ grep -nE "Date\.|Math\.random|require\(|readFile|fetch\(|process\." classification.ts
+  nenhum — unico built-in e Math.sqrt
+
+================================================================================
+5) AS 6 MUTACOES QUE SOBREVIVERAM EM GU-002 MORREM AGORA?
+================================================================================
+
+Reexecutei as 6 mutacoes originais do verify.md de GU-002 contra o estado pos-GU-003.
+Formato: test=<exit do vitest> typecheck=<exit do tsc>
+
+  A  reordenar COLOR_CLASS          test=1 typecheck=0    MORTA (teste)
+  B  hex JavaScript #f7df1e->1f     test=1 typecheck=0    MORTA (teste)
+  C  remover a chave `unknown`      test=1 typecheck=2    MORTA (teste E typecheck)
+  D  TILE_MAGIC -> 0x00000000       test=1 typecheck=0    MORTA (teste)
+  E  renomear interface BlackHole   test=0 typecheck=2    MORTA (SO typecheck)
+  G  renomear Star.devId -> userId  test=0 typecheck=2    MORTA (SO typecheck)
+
+Todas restauradas por `git checkout --` (os arquivos de GU-002 estao commitados).
+
+>>> ACHADO: E e G morrem SO no typecheck, e `pnpm -r typecheck` NAO esta em
+>>> task.verify de GU-003 (que e apenas `pnpm --filter @gu/schema test`).
+
+$ <renomeia Star.devId para userId>
+$ pnpm --filter @gu/schema test
+  EXIT=0                              <- task.verify passa com o contrato quebrado
+$ pnpm -r typecheck
+  src/entities.test.ts(25,5):  error TS2353: Object literal may only specify known
+                               properties, and 'devId' does not exist in type 'Star'
+  src/entities.test.ts(43,17): error TS2339: Property 'devId' does not exist on
+                               type 'Star'
+$ git checkout -- packages/schema/src/entities.ts
+
+Vitest transpila com esbuild e ignora o type-checker (armadilha nº1 do CLAUDE.md).
+Metade da protecao do contrato de tres pacotes esta fora do task.verify desta task.
+
+================================================================================
+6) entities.test.ts E MESMO EXERCITADO PELO tsc?
+================================================================================
+
+Se ficasse fora do `include` do tsconfig, o arquivo pareceria proteger sem proteger.
+
+$ npx tsc --noEmit --listFiles   (em packages/schema)
+  lista classification.test.ts, constants.test.ts e entities.test.ts
+  -> "include": ["src"] cobre *.test.ts, nao so os .ts de producao
+
+$ <troca star.devId por star.userId dentro de entities.test.ts>
+$ pnpm --filter @gu/schema typecheck
+  src/entities.test.ts(43,17): error TS2339: Property 'userId' does not exist on
+                               type 'Star'
+  -> confirmado por mutacao, nao so por leitura de config
+
+================================================================================
+7) ENTRADA FORA DO DOMINIO — medida, nao inventada
+================================================================================
+
+O SDD nao define comportamento. NENHUMA validacao foi adicionada (seria inventar
+spec). Comportamento medido, testado e documentado no JSDoc:
+
+  colorClass(-5)        -> 'dwarf_blue'        (primeiro ramo `< 100` e verdadeiro)
+  colorClass(NaN)       -> 'supergiant_red'    (toda comparacao `<` com NaN e falsa)
+  colorClass(Infinity)  -> 'supergiant_red'
+  brightnessClass(-5)   -> 'V'
+  brightnessClass(NaN)  -> 'V'                 (toda comparacao `>=` com NaN e falsa)
+  brightnessClass(Inf)  -> 'Ia'
+  starRadius(-1)        -> NaN
+  starRadius(NaN)       -> NaN
+  starRadius(Infinity)  -> Infinity
+  nao-inteiros (99.9)   -> sem arredondamento
+
+ATENCAO: colorClass(NaN) = supergiant_red. Um commitsTotal corrompido nao produz uma
+ana azul discreta — produz uma das estrelas mais visiveis do universo. Assimetrico
+com brightnessClass(NaN) = 'V', o extremo oposto. Ver FOLLOWUP prazo=GU-303.
+
+================================================================================
+8) ESTADO FINAL
+================================================================================
+
+$ git status --porcelain -uall
+   M packages/schema/package.json
+   M packages/schema/src/index.ts
+   M pnpm-lock.yaml
+   M work/progress.md
+   M work/tasks.yaml
+   M docs/progress/github-universe/GU-002/verify.md    <- 3 followups marcados [x]
+  ?? docs/progress/github-universe/GU-003/commands.txt
+  ?? docs/progress/github-universe/GU-003/summary.md
+  ?? packages/schema/src/classification.test.ts
+  ?? packages/schema/src/classification.ts
+  ?? packages/schema/src/constants.test.ts
+  ?? packages/schema/src/entities.test.ts
+  ?? packages/schema/vitest.config.ts
+
+entities.ts e constants.ts NAO foram tocados (sao GU-002, commitados).
+Zero residuo das 10 mutacoes aplicadas nesta sessao.
+
+================================================================================
+NAO EXECUTADO — registrado para nao parecer cobertura
+================================================================================
+
+- `pnpm lint`     : script nao existe (GU-008). Sai 1.
+- `pnpm -r build` : sai 1 (ERR_PNPM_RECURSIVE_RUN_NO_SCRIPT), pendencia de GU-001.
+- coverage        : nao instalado. NAO ha medicao de cobertura de linha/branch nesta
+                    task. "75 testes verdes" nao e o mesmo que "codigo coberto" — o
+                    que esta medido e que 4 mutacoes de limiar e 6 mutacoes de
+                    contrato morrem, o que e evidencia mais forte que uma % de
+                    cobertura, mas nao a substitui em outras dimensoes.
+- outros 4 pacotes: sem script `test`. `pnpm -r test` os pula sem erro. So
+                    packages/schema tem suite.

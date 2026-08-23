@@ -24,7 +24,7 @@ Ao redor de cada estrela orbitam planetas (repositorios, dimensionados por stars
 | Desenvolvedores | ~30M ativos |
 | Eventos processados | ~9B (GH Archive, desde 2011-02-12) |
 | Repositorios | ~50M |
-| Custo por estrela no tile binario | 34 bytes |
+| Custo por estrela no tile binario | 36 bytes (+ header de 40 bytes por tile) |
 
 Nao existe fase de MVP reduzido — a escala alvo e o GitHub inteiro desde a primeira linha de codigo. O que varia entre desenvolvimento e producao e apenas a janela temporal de ingestao: 24h em dev, 30 dias em staging, historico completo em producao. Mesmo codigo, mesmo schema, mesmas queries.
 
@@ -43,7 +43,7 @@ GH Archive (.json.gz horario)
   Spatializer forcas + angulo dourado + Barnes-Hut O(n log n)
         |
         v
-  Octree      tiles binarios de 34 bytes/estrela
+  Octree      tiles binarios de 36 bytes/estrela
         |
         v
   S3 / CDN -> browser: streaming por viewport, GPU instancing
@@ -93,7 +93,7 @@ O projeto exibe informacao sobre milhoes de pessoas reais, entao vale ser explic
 - **"Commits totais" quer dizer "commits em pushes publicos desde 2011-02-12".** Commits anteriores a essa data, em repositorios privados, ou em repositorios que se tornaram privados depois simplesmente nao existem no universo. A UI diz isso onde a metrica aparece.
 - **A galaxia de um dev depende da linguagem do repositorio ter sido resolvida.** Como resolver 200M+ repositorios levaria mais de um ano, a resolucao e feita em ordem decrescente de peso de commits. Quem ainda nao foi resolvido fica em uma galaxia `unknown` cinza — nunca em uma galaxia adivinhada por heuristica. Uma estrela na galaxia errada e pior que uma estrela numa galaxia "nao sei".
 - **A cobertura e medida, nao presumida.** `language_coverage_pct` fica visivel na interface e trava o build de producao abaixo de 85%.
-- **Opt-out e honrado no pipeline**, antes da espacializacao. Ver `docs/PRIVACY.md` (a ser publicado em GU-404).
+- **Opt-out e honrado no pipeline**, antes da espacializacao. Ver [`docs/PRIVACY.md`](docs/PRIVACY.md) — como pedir remocao e o que sai e nao sai.
 
 Somente dados publicos sao usados. Dados do GH Archive sob licenca CC-BY-4.0.
 

@@ -1,0 +1,15 @@
+-- Percentuais de linguagem por dev (GU-402, L4-02): o halo cromatico da zona
+-- mista (SDD Secao 6) e o consumidor deste dado, mas ele e gravado para TODO
+-- dev com pelo menos um repo de linguagem resolvida (decisao GU-402-D3) — a
+-- fracao por linguagem e honesta para qualquer galaxia, nao so para 'mixed'.
+--
+-- Formato: JSONB objeto linguagem -> fracao em [0,1] dos commits resolvidos
+-- do dev (soma exata 1.0 a 4 casas, metodo do maior resto). NULL = dev 'unknown'
+-- (nenhum repo com linguagem resolvida). O calculo e decision lives em
+-- packages/pipeline/src/classify/galaxy.ts (GU-402) — nunca em SQL (regra
+-- inviolavel #2: os limiares 60%/40% da atribuicao de galaxia moram no modulo
+-- TypeScript).
+--
+-- SQL estrito e forward-only (runner do GU-203 aplica sozinho e registra em
+-- schema_migrations): sem IF NOT EXISTS — a idempotencia e do runner, nao do SQL.
+ALTER TABLE devs ADD COLUMN languages_percentages JSONB;

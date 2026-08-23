@@ -1,0 +1,21 @@
+$ pnpm pipeline classify-constellations --top-n 50   (stack local, PGPORT=5434)
+
+[classify-constellations] iniciando (page-size 50000, top-n 50)
+[classify-constellations] pagina 1: 359 memberships (cursor (311917810, 311917810))
+[classify-constellations] ranking: 359 orgs com membros (248 sem), top 50 de 359 (cortadas: 309)
+[classify-constellations] run concluido: 50 constelacoes de 359 orgs (cortadas: 309), 0 com central, 0 posicionadas, 0 com galaxia (180ms)
+classify-constellations ok (1 paginas, 180ms)
+  memberships varridos: 359
+  orgs: 359 com membros, 248 sem membros (total 607)
+  top 50 de 359 (cortadas: 309)
+  com central: 0, sem central: 50
+  posicionadas: 0, sem centroide: 50
+  com galaxia: 0, sem galaxia: 50
+  constelacoes emitidas: 50
+
+Re-run (idempotencia): mesmo relatorio, tabela segue com 50 linhas, pipeline_runs done rows=50.
+
+PSQL: SELECT id, name, member_count, total_commits, central_dev_id FROM constellations LIMIT 3;
+ con_538264|uber|1|0|
+ con_722966|vlognow|1|0|
+ con_131524|mozilla|1|0|

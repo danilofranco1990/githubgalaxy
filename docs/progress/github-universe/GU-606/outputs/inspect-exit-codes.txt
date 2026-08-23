@@ -1,0 +1,8 @@
+=== demo: arquivo inexistente (exit real = 1) ===
+exit real=1
+erro ao ler ./tmp/nao-existe.bin: arquivo ilegivel C:\Users\Danilo\Documents\Projetos\githubgalaxy\tmp\nao-existe.bin: ENOENT: no such file or directory, open 'C:\Users\Danilo\Documents\Projetos\githubgalaxy\tmp\nao-existe.bin'
+
+=== demo: tile corrompido (exit real = 0 — o relatorio e a entrega) ===
+exit real=0
+header: magic 0xdeadbeef (....) | schema v2 | depth 0 | stars 1000 | reserved 0
+erro de decode: magic 0xdeadbeef != 0x47554e49 — buffer nao e um tile

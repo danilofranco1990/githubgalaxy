@@ -213,7 +213,3 @@ Se FAIL: `task.status = TODO` + nota curta em `work/progress.md`.
 
 ---
 
-## Journal (fase final, PASS ou FAIL)
-
-Contabilidade, não verificação — instruções em [`references/journal.md`](references/journal.md).
-Executar **depois** do veredito estar escrito; falha de sync **nunca** altera o veredito.

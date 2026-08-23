@@ -1,0 +1,116 @@
+# GU-108 — Medicao de custo e volume: execucao
+
+Ambiente: Windows, ClickHouse 24.8 local (localhost:8123, data root em D:\Docker),
+Postgres local (5432). Branch feita a partir de master com git status limpo.
+
+## 1. Preflight
+
+```bash
+git status --porcelain
+# (limpo)
+
+# sanidade do backlog: GU-108 TODO, dependsOn GU-104 DONE (criterio 6 conferido em
+# work/tasks.yaml: dependencias L2+ nao tocam o backfill)
+```
+
+## 2. Ingestao real de 30 dias (criterio 1)
+
+```bash
+pnpm pipeline ingest --window 30d
+# 721 arquivos horarios do GH Archive baixados: 2026-07-03T14:00Z -> 2026-08-02T14:00Z
+# 14,20 GiB em .json.gz (0,47 GiB/dia)
+# 116.931.380 eventos inseridos em events_raw (~3,90M/dia)
+# taxa de parse+insert ~49,2k eventos/s (2.376,5 s de parede p/ 116,93M)
+# ingest total (download+parse+merges): 4.053.243 ms = 67,6 min
+```
+
+## 3. Medicoes de disco pos-merge (criterio 1)
+
+```bash
+# ClickHouse: partes ativas da default apos merges
+SELECT table, sum(bytes) AS bytes, sum(rows) AS rows
+FROM system.parts WHERE active GROUP BY table ORDER BY bytes DESC
+# events_raw: 1,28 GiB / 116.772.291 linhas
+# .inner_id.b752de5d.. (mv_dev_commits_monthly): 91,24 MiB / 4.289.351 linhas
+# .inner_id.9b09982e.. (mv_repo_stars): 260,55 KiB / 39.886 linhas
+# .inner_id.353c5c40.. (mv_dev_language_monthly): 531 B / 1 linha
+# TOTAL default ativo: 1.471.086.509 B = 1,37 GiB / 121.101.529 linhas
+
+# Postgres
+SELECT pg_size_pretty(pg_database_size(current_database()));   # 7,887 kB
+SELECT count(*), sum(rows) FROM pipeline_runs;                  # 721 / 116.931.380
+```
+
+### 3b. Bug real pego na medicao (downloader zero-pad hora 0-9)
+
+Medido no GH Archive real: o nome do arquivo das horas 0-9 **nao e zero-padded**
+(`2026-07-30-0.json.gz` existe; `2026-07-30-00.json.gz` responde 404). O
+`downloader.ts` fazia `String(hour).padStart(2,'0')` — 10 das 24 horas
+falhariam em download silencioso no backfill (~42% do volume). Corrigido:
+
+```bash
+# antes -> depois
+https://data.gharchive.org/2026-07-30-00.json.gz   # 404 (nunca existiu)
+https://data.gharchive.org/2026-07-30-0.json.gz    # 200
+# alvo do checkpoint (YYYY-MM-DD-HH zero-padded) NAO muda — e so a chave local.
+```
+
+## 4. Projecao e GATE (criterios 2-5)
+
+```bash
+# fator linear: 5.650,6 dias / 30 dias = 188,35x
+#   raw 14,20 GiB x188,35 = 2,61 TiB (teto); ADR-escala: ~1,2 TiB / ~9B eventos
+#   events_raw 1,28 GiB x188,35 = ~241 GiB (teto); ~100 GiB no cenario ADR
+#   parse 2.376,5 s x188,35 = ~124 h; ingest total ~212 h (~8,8 dias)
+# disco D: livre: 521,8 GiB
+# GATE: 2,9 TiB (full linear) e 1,3-1,5 TiB (ADR) NAO cabem -> NAO disparado
+# alternativa registrada: janela 24 meses ~470 GiB (91%) -> escalada ao owner
+# registro completo: docs/progress/github-universe/GU-108/cost-projection.md
+```
+
+## 5. Investigacao colateral: MVs de commits/linguagem zeradas
+
+Descoberta de causa-raiz (nao e regressao do pipeline — e mudanca de formato do GH Archive
+a partir de 2025-11-01). Prova em isolamento com dbs temporarias `probe` e `probe2`:
+
+```bash
+# (a) carregar 1 arquivo do formato NOVO no probe:
+#     loadHourFile(2026-07-10-14, 159.089 linhas)
+#     -> mv_commits 30.627 linhas, mv_stars 25 linhas, mv_language 0 linhas
+#     -> SELECT direto: todos os grupos com sum(push_distinct_size) = 0
+
+# (b) contraste: insert manual com distinct_size = 5 dispara as MVs;
+#     insert com 0 nao dispara mv_language (SummingMergeTree: linha so entra se soma > 0)
+
+# (c) amostragem real do GH Archive (data.gharchive.org):
+#     2015-01-15-0, 2020-06-01-9, 2023-06-01-0, 2024-06-01-0,
+#     2025-06/07/08/09/10-01-0  -> 100% PushEvents com size/distinct_size/commits[]
+#     2025-11-01-0, 2025-12-01-0, 2026-01-01-0, 2026-07-10-14 -> 0% (formato novo)
+
+# (d) limpeza
+DROP DATABASE probe; DROP DATABASE probe2;   # removidas ao fim
+# (probe/probe2 eram dbs isoladas do ClickHouse; arquivos .json.gz temporarios
+#  removidos do TEMP; sem residuos em default alem do re-checkpoint do 2026-07-10-14)
+```
+
+## 6. Estado final
+
+```bash
+pnpm -r typecheck   # 5/5 pacotes, sem erros (executado apos edicao de docs; sem codigo novo)
+pnpm -r test        # 408 verdes pre-existentes (schema 294 + pipeline 114) — GU-108 nao toca codigo
+pnpm lint           # 5/5 sem erros
+
+git status --short
+#  M work/tasks.yaml                      (GU-108 DONE; GU-109 adicionado TODO)
+#  M work/progress.md                     (entrada GU-108; contador L1 8/8 + GU-109)
+#  M docs/adrs/INDEX.md                   (linha ADR-re-sourcing)
+#  ?? docs/adrs/ADR-20260802-re-sourcing-commits.md
+#  ?? docs/progress/github-universe/GU-108/
+```
+
+Observacoes:
+- No GU-108 nenhum codigo de aplicacao foi alterado (task de medicao): typecheck/test/lint
+  rodados por completude do monorepo e todos verdes.
+- O reparo `ALTER TABLE events_raw DELETE ... mutations_sync=2` NAO executou (timeout do
+  client no scan de 117M linhas) e NAO e necessario: o `push_distinct_size=0` vem da fonte
+  (formato novo), nao de dado corrompido — correcao e re-sourcing (GU-109).

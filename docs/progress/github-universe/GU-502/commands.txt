@@ -1,0 +1,39 @@
+GU-502 — comandos de verificacao executados (2026-08-15, Windows, stack local)
+
+0) Perfilagem da regressao de performance (arquivos temporarios, removidos ao fim):
+   pnpm exec tsx src/spatialize/profile-bh.ts
+   -> 100k 3.3s | 250k 13.3s | 500k 33.7s | 1M 135.7s  (escala superlinear ~40x p/ 10x)
+   -> 100k 2.5s | 250k 8.5s | 500k 19.4s | 1M 54.8s   (apos o fix do MAC na folha)
+   Contadores (bh-count.ts, antes -> depois):
+   - antes:  n=100k avgLeaves=47.7 avgPairs=1165  (pares por estrela)
+   - depois: n=100k avgLeaves=47.7 avgPairs=299   (3.9x menos)
+   bucketSize 16/32/64 a 500k: 18.7s / 19.5s / 21.3s -> default 64 mantido.
+
+1) pnpm --filter @gu/pipeline test src/spatialize/barnes-hut.test.ts
+   -> Test Files 1 passed (1) | Tests 24 passed (24)
+
+2) pnpm --filter @gu/pipeline bench src/spatialize/barnes-hut.bench.ts
+   -> [barnes-hut.bench] 1000000 estrelas | win32 10.0.26200 | AMD Ryzen 7 3700X
+      8-Core Processor x16 | 31.9 GiB RAM
+   -> repulsao 1M estrelas, theta=0.5 (default): mean 46,765.47ms
+      (min 45,215.33 / max 48,883.73 / p75 47,791.45 / rme ±1.93% / 10 samples)
+   -> ACEITE #3 (< 60s): ATENDE
+
+3) pnpm -r typecheck
+   -> 5/5 pacotes: config, schema, pipeline, universe, apps/web — Done
+
+4) pnpm lint
+   -> limpo apos corrigir 7 prefer-const herdados do commit original
+      (incl. let o0 pre-existente na particao)
+
+5) pnpm --filter @gu/pipeline test
+   -> Test Files 29 passed (29) | Tests 513 passed | 35 skipped (548)
+
+6) pnpm -r test
+   -> schema OK; pipeline: unica falha loader.test.ts (timeout ClickHouse sob
+      carga paralela) — FLAKE PRE-EXISTENTE (GU-107/109/204/303/406)
+   -> pnpm --filter @gu/pipeline test src/ingest/loader.test.ts (isolado):
+      Test Files 1 passed (1) | Tests 9 passed (9)  [2 runs consecutivos]
+
+Nota: o commit d9efea9 (implementacao) chegou com aceite #3 reprovado (~107s)
+e lint quebrado; esta execucao corrigiu e registrou a evidencia.

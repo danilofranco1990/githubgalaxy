@@ -1,0 +1,9 @@
+
+ RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/pipeline
+
+
+ Test Files  1 passed (1)
+      Tests  3 passed | 13 skipped (16)
+   Start at  14:19:05
+   Duration  8.05s (transform 414ms, setup 0ms, import 993ms, tests 6.79s, environment 0ms)
+

@@ -1,0 +1,52 @@
+GU-802 — commands (executado em 2026-08-19, Node 22.13.1, pnpm 10.32.1, Windows)
+
+$0 — preflight do execute-task
+  ls pnpm-workspace.yaml work/tasks.yaml -> ambos presentes
+  git status --porcelain -> vazio (arvore limpa)
+  python backlog check -> "backlog OK - 77 tasks"
+  guardas: GU-802 status=TODO, dependsOn GU-801(DONE) + GU-004(DONE), slug=github-universe
+
+$1 — pnpm --filter @gu/universe test src/octree/loader.test.ts (verify oficial da task)
+  -> Test Files  1 passed (1)
+  -> Tests       26 passed (26)
+  -> Duration    2.75s
+
+$2 — pnpm --filter @gu/universe test (suite do pacote — GU-801 nao pode quebrar)
+  -> Test Files  5 passed (5)
+  -> Tests       56 passed (56)
+  -> Duration    3.34s
+
+$3 — pnpm --filter @gu/universe typecheck
+  -> tsc --noEmit limpo
+
+$4 — pnpm --filter @gu/universe lint
+  -> eslint limpo
+
+$5 — pnpm -r typecheck (TODOS os pacotes — obrigatorio, vitest e cego a tipos)
+  -> packages/config | schema | universe | pipeline | apps/web: Done
+  -> exit 0
+
+$6 — pnpm -r test (suite completa)
+  -> packages/schema: 8 files, 351 tests passed
+  -> packages/universe: 5 files, 56 tests passed
+  -> apps/web: 3 files, 36 tests passed
+  -> packages/pipeline: 40 files, 2 failed (timeout 5000ms) + 2 skipped
+     - src/ingest/loader.test.ts:351 (checkpoint error) e src/tile/publish.test.ts:712 (MinIO)
+     - AMBOS passam isolados: loader.test.ts 9/9 e publish.test.ts 18/18
+     => flake pre-existente de corrida sob carga paralela na infra Docker local
+        (documentado em GU-107/109/605); nenhum toca packages/universe — sem relacao com esta task
+
+$7 — mutacao spot-check (provas de que os testes protegem os criterios)
+  M1 remover touch do LRU no cache hit      -> 1 teste falha (MORTA)
+  M2 remover o laco de eviction             -> suite falha (MORTA)
+  M3 bypass silencioso Worker->inline        -> 26/26 passam (SOBREVIVE: caminho do
+                                                worker real so em browser; vai ao GU-808)
+  M4 nunca retry (maxAttempts forcado a 1)  -> 8 testes falham (MORTA)
+  M5 desligar dedup (voo novo por load)      -> 4 testes falham (MORTA)
+  -> arquivo restaurado do backup apos cada mutacao; git status confirmou apenas
+     packages/universe/src/octree/ untracked
+
+$8 — arquivos entregues
+  packages/universe/src/octree/TileLoader.ts      (27 KB)
+  packages/universe/src/octree/decode.worker.ts   (5 KB)
+  packages/universe/src/octree/loader.test.ts     (29 KB)

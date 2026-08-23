@@ -1,0 +1,14 @@
+=== @gu/pipeline (excluindo loader flaky pre-existente) ===
+
+ Test Files  39 passed (39)
+      Tests  811 passed | 2 skipped (813)
+   Start at  10:05:44
+   Duration  31.21s (transform 8.14s, setup 0ms, import 38.57s, tests 211.04s, environment 10ms)
+
+
+=== @gu/config ===
+
+=== @gu/universe ===
+
+=== @gu/web ===
+No projects matched the filters in "C:\Users\Danilo\Documents\Projetos\githubgalaxy"

@@ -1,0 +1,84 @@
+q1: EXPLAIN indexes=1 SELECT actor_id, toYYYYMM(created_at) AS m, sum(push_distinct_size)
+    FROM events_raw WHERE event_type='PushEvent' GROUP BY actor_id, m
+-- mv_dev_commits_monthly (GU-301)
+
+Expression ((Project names + Projection))
+  Aggregating
+    Expression (Before GROUP BY)
+      Expression
+        ReadFromMergeTree (default.events_raw)
+        Indexes:
+          MinMax
+            Condition: true
+            Parts: 3/3
+            Granules: 3/3
+          Partition
+            Condition: true
+            Parts: 3/3
+            Granules: 3/3
+          PrimaryKey
+            Keys:
+              event_type
+            Condition: (event_type in ['PushEvent', 'PushEvent'])
+            Parts: 3/3
+            Granules: 3/3
+
+---
+
+q2: EXPLAIN indexes=1 SELECT repo_name, count() FROM events_raw
+    WHERE event_type='WatchEvent' GROUP BY repo_name
+-- mv_repo_stars (GU-302)
+
+Expression ((Project names + Projection))
+  Aggregating
+    Expression (Before GROUP BY)
+      Expression
+        ReadFromMergeTree (default.events_raw)
+        Indexes:
+          MinMax
+            Condition: true
+            Parts: 3/3
+            Granules: 3/3
+          Partition
+            Condition: true
+            Parts: 3/3
+            Granules: 3/3
+          PrimaryKey
+            Keys:
+              event_type
+            Condition: (event_type in ['WatchEvent', 'WatchEvent'])
+            Parts: 1/3
+            Granules: 1/3
+
+---
+
+q3: EXPLAIN indexes=1 SELECT repo_name, sum(push_distinct_size) FROM events_raw
+    WHERE event_type='PushEvent' AND created_at >= now() - INTERVAL 12 MONTH GROUP BY repo_name
+-- atribuicao de linguagem (ADR-atribuicao-de-linguagem, GU-203/GU-205)
+-- (apos inserir amostras de 2026; sem elas a mesma query podou 0/0 por particao)
+
+Expression ((Project names + Projection))
+  Aggregating
+    Expression (Before GROUP BY)
+      Expression
+        ReadFromMergeTree (default.events_raw)
+        Indexes:
+          MinMax
+            Keys:
+              created_at
+            Condition: (created_at in [1753970081, +Inf))
+            Parts: 1/4
+            Granules: 1/4
+          Partition
+            Keys:
+              toYYYYMM(created_at)
+            Condition: (toYYYYMM(created_at) in [202507, +Inf))
+            Parts: 1/1
+            Granules: 1/1
+          PrimaryKey
+            Keys:
+              event_type
+              created_at
+            Condition: and((created_at in [1753970081, +Inf)), (event_type in ['PushEvent', 'PushEvent']))
+            Parts: 1/1
+            Granules: 1/1

@@ -1,0 +1,29 @@
+# GU-603 — comandos executados (evidencia)
+
+## Testes e verificacao
+
+pnpm --filter @gu/pipeline test src/tile/writer.test.ts   # 13 passed (12 unit + 1 integracao MinIO real)
+pnpm --filter @gu/pipeline typecheck                      # tsc --noEmit: Done
+pnpm -r typecheck                                         # todos os 5 pacotes: Done
+pnpm -r test                                              # schema 327 passed | pipeline 657 passed | 2 skipped
+pnpm lint                                                 # limpo
+
+## Integracao (aceite #7)
+
+docker compose up -d                                      # infra/docker — MinIO na porta host 9010
+pnpm --filter @gu/pipeline test src/tile/writer.test.ts   # integracao roda (13/13, sem skip)
+
+## Arquivos criados/alterados
+
+- packages/pipeline/src/tile/writer.ts         (writer de tiles: uploadTiles, tileKey, retry, brotli, ~480 linhas)
+- packages/pipeline/src/tile/writer.test.ts    (12 unit + 1 integracao MinIO)
+- packages/pipeline/src/index.ts               (export do writer)
+
+## Depuracao registrada
+
+- Probe temporario (probe-429.mts, removido) provou que o SDK anexa
+  `?x-id=<Operacao>` na URL path-style — o fake normalizava a key SEM tirar o
+  query string e HEAD nunca casava com PUT.
+- Bugs corrigidos: versao `..` passava no regex; retry test reutilizava a
+  coordenada 0/0/0/0 (HEAD 200 -> skip sem PUT); headers assertados por
+  posicao em vez de por key.

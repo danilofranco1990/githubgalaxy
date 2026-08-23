@@ -1,0 +1,26 @@
+# GU-503 — Comandos executados (2026-08-15)
+
+# Verificacao final (criterio de verify da task)
+pnpm --filter @gu/pipeline test src/spatialize/forces.test.ts
+# => 57/57 passed (unit + fakes + CLI + integracao real PG)
+
+# Suite completa do pacote (2 runs, 0 erros)
+pnpm --filter @gu/pipeline test --no-cache
+# => 604 passed | 1 skipped (30 arquivos)
+
+# Monorepo completo
+pnpm -r typecheck
+# => 5/5 pacotes OK
+pnpm -r test --no-cache
+# => schema 307 passed; pipeline 604 passed | 1 skipped (2 runs, 0 erros)
+
+# Diagnostico empirico da estabilidade (aceite #6) — forceRef 10 -> 300
+# (arquivos temporarios de debug removidos apos o fix)
+# - com forceRef=10: convergencia mais funda PIORAVA 19.6% -> 52.6% do raio
+# - com forceRef=300: deslocamento medio 0.34% do raio (limite: 2%)
+# - com k2=0: 0.92% mas colapso de 399/400 estrelas no nucleo (rejeitado)
+
+# Suite sem o forces.test.ts (prova que 57P01 era flake pre-existente)
+pnpm exec vitest run --no-cache --exclude 'src/spatialize/forces.test.ts'
+# => 29 arquivos passaram, porem 1 erro 57P01 intermitente em checkpoint.test.ts
+#    (banco universe_test_checkpoint, intocado por esta task)

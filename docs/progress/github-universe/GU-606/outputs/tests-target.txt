@@ -1,0 +1,7 @@
+=== pnpm --filter @gu/pipeline test src/tile/inspect.test.ts ===
+ Test Files  1 passed (1)
+      Tests  40 passed (40)
+
+=== pnpm --filter @gu/pipeline test src/cli.test.ts ===
+ Test Files  1 passed (1)
+      Tests  6 passed (6)

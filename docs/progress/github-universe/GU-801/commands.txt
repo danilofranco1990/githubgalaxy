@@ -1,0 +1,62 @@
+GU-801 — commands (executado em 2026-08-19, Node 22.13.1, pnpm 10.32.1, Windows)
+
+$1 — versoes checadas antes de instalar (peers do R3F vs React 19)
+  pnpm view @react-three/fiber@9.7.0 peerDependencies
+  -> react >=19 <19.3 | react-dom >=19 <19.3 | three >=0.156
+  pnpm view react version -> 19.2.8  |  react-dom -> 19.2.8
+  pnpm view three types  -> (vazio)  |  tar -tzf three-0.185.1.tgz | grep -c "\.d\.ts$" -> 0
+  => three NAO embala tipos; @types/three@0.185.4 e necessario (devDep)
+
+$2 — pnpm install (verificacao obrigatoria 1)
+  pnpm install
+  -> primeira rodada: ERR_PNPM_UNSUPPORTED_ENGINE para jsdom@30.0.1
+     "Expected version: ^22.22.2 || ^24.15.0 || >=26.0.0 / Got: v22.13.1"
+  -> ajuste: jsdom@^26.1.0 (engines node >=18) e reinstalacao:
+  -> "Already up to date" / "Done in 911ms using pnpm v10.32.1"
+  -> warning de peer deps em apps/web (rolldown/wasm32-wasi) e PRE-EXISTENTE, fora de escopo
+
+$3 — pnpm --filter @gu/universe test (verificacao obrigatoria 2)
+  -> Test Files  4 passed (4)
+  -> Tests       30 passed (30)
+  -> Duration    2.61s (transform 234ms, setup 116ms, import 894ms, tests 749ms, environment 5.63s)
+  (1 teste falhou na 1a rodada — children do Canvas e elemento UNICO (<Skybox/>), nao array;
+   corrigido o TESTE com normalizacao isArray, nao o componente)
+
+$4 — pnpm -r typecheck (verificacao obrigatoria 3 — TODOS os pacotes)
+  -> packages/config typecheck: Done
+  -> packages/schema typecheck: Done
+  -> packages/universe typecheck: Done
+  -> packages/pipeline typecheck: Done
+  -> apps/web typecheck: Done
+  (5 de 6 projetos: a raiz e o 6o, excluida do -r por padrao)
+
+$5 — pnpm lint (verificacao obrigatoria 4)
+  -> packages/config lint: Done
+  -> packages/schema lint: Done
+  -> packages/universe lint: Done
+  -> packages/pipeline lint: Done
+  -> apps/web lint: Done
+
+$6 — pnpm -r test (suite completa, alem do exigido)
+  -> packages/schema: 8 files, 351 tests passed
+  -> packages/universe: 4 files, 30 tests passed
+  -> packages/pipeline: 39 files passed | 1 failed (integração ClickHouse local)
+     e, num 2o run, 1 failed (integração MinIO) — testes DIFERENTES a cada run
+  -> AMBOS passam isolados: src/ingest/loader.test.ts (9/9) e src/tile/publish.test.ts (18/18)
+  => flake de corrida entre testes de integracao contra infra Docker local compartilhada
+     (o proprio header do loader.test.ts documenta corrida de DROP/CREATE entre arquivos
+     paralelos). Nenhum dos dois toca packages/universe — sem relacao com esta task
+
+$7 — determinismo extra (mesma seed = mesmos bytes)
+  coberto por testes: generateBackgroundStars(512,42) == generateBackgroundStars(512,42)
+  e generateMilkyWay(4096,7) == generateMilkyWay(4096,7) — assercao de arrays completos
+
+$8 — versoes instaladas em @gu/universe (pnpm --filter @gu/universe list --depth 0)
+  dependencies:  @gu/schema (workspace), @react-three/fiber@9.7.0, react@19.2.8,
+                 react-dom@19.2.8, three@0.185.1
+  devDependencies: @gu/config (workspace), @types/node@26.1.2, @types/react@19.2.18,
+                 @types/react-dom@19.2.4, @types/three@0.185.4, jsdom@26.1.0,
+                 typescript@5.9.3, vitest@4.1.10
+
+$9 — backlog sanitizado (preflight do execute-task)
+  python backlog check -> "backlog OK - 77 tasks"

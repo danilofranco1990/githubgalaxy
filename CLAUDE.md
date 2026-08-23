@@ -57,7 +57,7 @@ GH Archive (.json.gz horario)
    -> ClickHouse (local)      agregacao sobre ~9B eventos
    -> Postgres (local)        fatia curada
    -> Spatializer             forcas + angulo dourado + Barnes-Hut
-   -> Octree                  tiles binarios, 34 bytes/estrela
+   -> Octree                  tiles binarios, 36 bytes/estrela
    -> R2 / CDN                cliente faz streaming por viewport
 ```
 

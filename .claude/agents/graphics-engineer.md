@@ -28,7 +28,7 @@ Leia `CLAUDE.md`, `docs/adrs/ADR-20260728-tiles-binarios-octree.md` e as Secoes 
 
 ## Verdades do dominio (nao redescobrir)
 
-- Tile = 34 bytes/estrela, layout fixo, little-endian explicito. Nunca depender do
+- Tile = 36 bytes/estrela + header de 40 bytes, layout fixo, little-endian explicito. Nunca depender do
   endianness da plataforma.
 - Lentes de ranking operam sobre `metricMass`/`metricRecent`/`metricImpact` **ja presentes no
   tile** — trocar de lente nao pode disparar fetch (SDD Secao 8).

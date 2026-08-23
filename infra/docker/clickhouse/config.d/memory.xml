@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  GitHub Universe — limite de memoria do ClickHouse (BUILD LOCAL).
+
+  ADR-20260728-hospedagem: a maquina de build do owner tem 15,9 GB de RAM e
+  o pipeline (ingestao + agregacao) roda junto com o resto do desktop. Sem
+  limite, o ClickHouse usa o default (RAM total do host) e pode derrubar a
+  maquina por OOM na primeira hora de ingestao.
+
+  Limite: 8 GiB = 8 * 1024^3 = 8589934592 bytes.
+  Folga: ~7,9 GB para o resto do sistema (postgres, minio, browser, IDE).
+
+  MEDIDO (2026-07-31, GU-007): a VM do Docker Desktop expoe 7.904 MB de RAM
+  ao container. O ClickHouse corta (cut down) qualquer valor acima de
+  max_server_memory_usage_to_ram_ratio (0.9) x RAM visivel — logo o valor
+  EFETIVO e min(8589934592, 0.9 x 7904 MB) = 7.459.330.867 bytes (~6,9 GiB).
+  Isso e mais conservador que o declarado, nunca mais agressivo: o servidor
+  nao derruba a maquina. Se a VM ganhar RAM (GU-1201), o teto declarado de
+  8 GiB passa a valer literalmente. Verifique com: docker compose exec -T
+  clickhouse clickhouse-client -q "SELECT value FROM system.server_settings
+  WHERE name = 'max_server_memory_usage'"
+
+  Este arquivo e a UNICA fonte do limite (montado em
+  /etc/clickhouse-server/config.d/memory.xml, merge config da imagem
+  oficial). NAO duplique o numero em outro lugar.
+
+  GU-1201 revisita este mesmo limite ("max_server_memory_usage limitado a
+  ~8 GB dos 15,9 GB"). Se mudar o valor aqui, atualize a evidencia da
+  GU-1201 e o .env.example nao precisa mudar (o limite nao e variavel).
+-->
+<clickhouse>
+    <max_server_memory_usage>8589934592</max_server_memory_usage>
+</clickhouse>

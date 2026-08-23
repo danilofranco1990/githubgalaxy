@@ -1,0 +1,269 @@
+GU-007 — comandos executados e resultados
+Data: 2026-07-31
+Ambiente: Windows 11, Docker 28.3.3, Docker Compose v2.39.2-desktop.1
+(Docker Desktop; engine Linux iniciado no preflight — estava parado)
+
+================================================================================
+0) PREFLIGHT
+================================================================================
+
+$ git status --porcelain
+  (arvore limpa antes da task)
+
+$ docker version --format '{{.Client.Version}}'
+  28.3.3
+
+$ docker compose version
+  Docker Compose version v2.39.2-desktop.1
+
+$ (Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 1MB
+  15,9310417175293      <- 15,9 GB, confirma ADR-hospedagem
+
+$ docker info --format '{{.DockerRootDir}}'
+  /var/lib/docker      <- dentro da VM; data root em D:\ e escopo de GU-1201
+
+$ docker images
+  postgres:16 (em cache), minio/minio:latest (em cache)
+  clickhouse/clickhouse-server:24.8 (NAO estava) | minio/mc:latest (NAO estava)
+
+RESULTADO: preflight PASS. Engine do Docker Desktop estava parado; iniciado
+e aguardado ate `docker info` responder (a task exige subir containers).
+
+================================================================================
+1) docker compose config — sintaxe (criterio: valida sem subir)
+================================================================================
+
+$ docker compose -f infra/docker/compose.yml config --quiet
+  (exit 0)
+
+$ docker compose -f infra/docker/compose.yml config | grep -E "published|target"
+        target: 8123  published: "8123"
+        target: 9000  published: "9100"      <- CH native: 9100 no host
+        target: 9000  published: "9000"      <- MinIO API (padrao S3)
+        target: 9001  published: "9001"
+        target: 5432  published: "5432"
+
+RESULTADO: PASS — sintaxe valida, interpolação OK, conflito 9000 resolvido.
+
+================================================================================
+2) ONDE O COMPOSE LE O .env — MEDIDO (corrigiu o design)
+================================================================================
+
+$ CLICKHOUSE_HTTP_PORT=9999 no .env da RAIZ (cwd) -> config mostra "8123"
+$ CLICKHOUSE_HTTP_PORT=7777 em infra/docker/.env -> config mostra "7777"
+
+CONCLUSÃO MEDIDA (compose v2.39): o .env e lido do PROJECT DIRECTORY
+(diretorio do compose file = infra/docker/), NAO do current working
+directory. Design ajustado: .env.example na raiz e o CONTRATO; a instancia
+local e infra/docker/.env. Ambos gitignored (padrao `.env` do .gitignore
+casa em qualquer nivel). Nenhum comando precisa de --project-directory.
+
+================================================================================
+3) PULL das imagens que faltavam (custo unico, fora do teto de 60s)
+================================================================================
+
+$ docker pull clickhouse/clickhouse-server:24.8
+  Status: Downloaded newer image for clickhouse/clickhouse-server:24.8
+  PULL clickhouse: 24.2s
+$ docker pull minio/mc:latest
+  PULL minio/mc: 9.6s
+
+================================================================================
+4) PRIMEIRA SUBIDA (cold start, volumes novos + pull ja feito)
+================================================================================
+
+$ docker compose -f infra/docker/compose.yml up -d
+  ... Network universe_default Created
+  ... Volume "universe_minio-data" Created
+  ... Volume "universe_clickhouse-data" Created
+  ... Volume "universe_postgres-data" Created
+  ... Container universe-minio Healthy        <- minio healthy DURANTE o up
+  ... Container universe-minio-init Started
+  up -d retornou em 46s
+  TEMPO TOTAL ate 3 healthy: 68.4s            <- COLD START (1o boot)
+
+$ docker compose ps
+  universe-clickhouse  Up 58 seconds (healthy)
+  universe-minio       Up 58 seconds (healthy)
+  universe-postgres    Up 58 seconds (healthy)
+
+NOTA HONESTA: a primeira subida (criacao dos volumes + initdb do
+ClickHouse no disco) levou 68,4s ate os 3 healthy — ACIMA de 60s. E custo
+UNICO de bootstrap; a operacao do dia a dia e medida na secao 7 (21,6s).
+
+================================================================================
+5) BUG ENCONTRADO E CORRIGIDO: command do minio-init truncado
+================================================================================
+
+O `command: >` (block scalar multi-linha) foi REPRODUZIDO em isolamento:
+
+$ docker compose -f <mini> config     # alpine, command: > echo aaa && echo ccc
+    command: [echo, aaa, bbb]         # <- a linha "&& echo ccc" SUMIU
+
+O compose v2.39 split o block scalar em palavras e descarta as linhas
+seguintes. Consequencia real: `sh -c mc` rodou o mc sem args (tela de
+ajuda) e o bucket NAO foi criado na primeira subida. Correcao: script
+completo em UMA string dentro de lista — forma testada e preservada:
+
+    command:
+      - "mc alias set local http://minio:9000 ... && mc mb --ignore-existing local/universe && mc ls local"
+
+$ docker compose up -d (recreate do minio-init)
+  Added `local` successfully.
+  Bucket created successfully `local/universe`.
+  [2026-07-31 13:03:51 UTC]     0B universe/
+
+RESULTADO: bucket criado no boot, idempotente (2a execucao com bucket
+existente: "Bucket created successfully" sem erro).
+
+================================================================================
+6) LIMITE DE MEMORIA DO CLICKHOUSE — montado, ativo e CORTADO pela VM
+================================================================================
+
+$ docker compose exec -T clickhouse cat /etc/clickhouse-server/config.d/memory.xml
+  <max_server_memory_usage>8589934592</max_server_memory_usage>   <- montado OK
+
+$ docker compose exec -T clickhouse clickhouse-client -q "SELECT name, value FROM system.server_settings WHERE name LIKE '%memory%'"
+  max_server_memory_usage  7459330867
+  max_server_memory_usage_to_ram_ratio  0.9
+
+$ docker compose exec -T clickhouse free -m | head -2
+  Mem:   total 7904   <- a VM do Docker Desktop tem 7,9 GB, nao 15,9 GB do host
+
+EXPLICACAO (documentada no proprio config.xml da imagem): valores de
+max_server_memory_usage acima de (ratio 0.9 x RAM visivel) sao CUT DOWN.
+Efetivo = min(8 GiB, 0.9 x 7904 MB) = 7.459.330.867 bytes. O limite esta
+ativo e e MAIS conservador que os 8 GiB declarados — nunca derruba a
+maquina. Se GU-1201 aumentar a RAM da VM, os 8 GiB passam a valer literal.
+
+BUG DE XML ENCONTRADO: a 1a versao do comentario do memory.xml continha
+"--query" e "--queries-file" — `--` e PROIBIDO em comentario XML
+(SAXParseException, crash loop do clickhouse: exit 232). Corrigido
+reescrevendo o comentario. Container healthy de novo.
+
+================================================================================
+7) SEGUNDA SUBIDA (volumes existentes — a operacao do dia a dia)
+================================================================================
+
+$ docker compose -f infra/docker/compose.yml down      (sem -v)
+$ <medicao com Stopwatch>
+  up -d retornou em: 21.3s
+  TEMPO TOTAL ate 3 healthy: 21.6s                     <- PASS, < 60s
+
+$ docker compose -f infra/docker/compose.yml ps -a
+  NAME                 IMAGE                              COMMAND      SERVICE    STATUS
+  universe-clickhouse  clickhouse/clickhouse-server:24.8  "/entrypoint…" clickhouse Up 30 seconds (healthy)
+  universe-minio       minio/minio:latest                 "/usr/bin/do…" minio      Up 30 seconds (healthy)
+  universe-minio-init  minio/mc:latest                    "/bin/sh -c …" minio-init Exited (0) 20 seconds ago
+  universe-postgres    postgres:16                        "docker-ent…"  postgres   Up 30 seconds (healthy)
+
+$ docker compose -f infra/docker/compose.yml port clickhouse 8123 ; port 9000 ; port postgres 5432 ; port minio 9000 ; port minio 9001
+  0.0.0.0:8123   0.0.0.0:9100   0.0.0.0:5432   0.0.0.0:9000   0.0.0.0:9001
+
+================================================================================
+8) BUCKET — verificado de duas formas
+================================================================================
+
+$ docker compose logs minio-init | tail -4
+  Added `local` successfully.
+  Bucket created successfully `local/universe`.
+  [2026-07-31 13:03:51 UTC]     0B universe/
+
+$ docker compose exec -T minio mc alias set local http://localhost:9000 minioadmin minioadmin
+  Added `local` successfully.                       <- alias nao persiste (nao ha volume em /root/.mc)
+$ docker compose exec -T minio mc ls local
+  [2026-07-31 13:03:51 UTC]     0B universe/        <- bucket existe e e listavel (vazio: 0 objetos ate GU-701)
+
+NOTA: `mc` existe NA imagem minio/minio:latest (verificado: /usr/bin/mc
+e /usr/bin/curl presentes). O comando do acceptance `exec minio mc ls
+local/universe` funciona com o alias setado (listagem vazia = bucket ok).
+
+================================================================================
+9) CLICKHOUSE — usuario default REMOVIDO pela imagem (medido)
+================================================================================
+
+$ docker compose exec -T clickhouse cat /etc/clickhouse-server/users.d/default-user.xml
+  <default remove="remove"></default>          <- a imagem REMOVE o default
+  <clickhouse><password><![CDATA[clickhouse]]>
+
+$ docker compose exec -T clickhouse clickhouse-client --query "SELECT 1"
+  1                                            <- exit 0 SEM credenciais!
+$ docker compose exec -T clickhouse clickhouse-client --user default --query "SELECT 1"
+  Code: 516. DB::Exception: default: Authentication failed   <- default nao existe
+
+POR QUE SEM CREDENCIAIS FUNCIONA: o clickhouse-client usa as env vars do
+container (CLICKHOUSE_USER/CLICKHOUSE_PASSWORD injetadas pelo compose —
+medido com `env | grep CLICKHOUSE`). Consequencia boa: o comando do GU-101
+(`exec -T clickhouse clickhouse-client --queries-file ...`) funciona sem
+flags. HTTP anonimo na 8123 da 403 (default removido) — comportamento
+correto; com user clickhouse responde:
+
+$ Invoke-WebRequest "http://localhost:8123/?user=clickhouse&password=clickhouse&query=SELECT version()"
+  -> 24.8.14.39
+
+================================================================================
+10) SAUDE REAL DOS SERVICOS (alem do healthcheck)
+================================================================================
+
+$ docker compose exec -T postgres psql -U postgres -d universe -tAc "SELECT 'pg-ok', current_database(), version()"
+  pg-ok|universe|PostgreSQL 16.14 (Debian 16.14-1.pgdg13+1)
+
+$ docker compose exec -T clickhouse clickhouse-client -u clickhouse --password clickhouse --query "SELECT version()"
+  24.8.14.39
+
+================================================================================
+11) NENHUMA CREDENCIAL VERSIONADA
+================================================================================
+
+$ git status --porcelain
+  ?? .env.example
+  ?? infra/
+
+$ git check-ignore -v .env infra/docker/.env
+  .gitignore:13:.env  .env
+  .gitignore:13:.env  infra/docker/.env
+
+RESULTADO: PASS — so os arquivos novos do GU-007 aparecem; os dois .env
+(raiz e infra/docker) estao gitignored. .env.example e o contrato.
+
+================================================================================
+12) pnpm -r typecheck / test (nada quebrou — a task nao toca TS)
+================================================================================
+
+$ pnpm -r typecheck
+  packages/config typecheck: Done
+  packages/schema typecheck: Done
+  packages/universe typecheck: Done
+  packages/pipeline typecheck: Done
+  apps/web typecheck: Done
+  TYPECHECK_EXIT=0
+
+$ pnpm -r test
+  packages/schema test: Test Files  6 passed (6)
+  packages/schema test:      Tests  294 passed (294)
+  TEST_EXIT=0
+
+RESULTADO: PASS — 5/5 typecheck, 294 testes verdes (suite intacta).
+
+================================================================================
+13) HEALTHCHECKS EXATOS (texto usado no compose.yml)
+================================================================================
+
+clickhouse: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+postgres:  ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+minio:     ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+todos: interval 3s, timeout 3s, retries 20, start_period 5s
+minio-init depende de minio com condition: service_healthy.
+
+===============================================================================
+14) pnpm lint (padrao do CLAUDE.md) — NAO EXISTE como script
+===============================================================================
+
+$ pnpm lint
+  ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Command "lint" not found
+
+O monorepo nao tem script de lint (nem no root nem nos pacotes). O CI de
+GU-008 e quem deve cria-lo. Nao criado aqui: fora do escopo de GU-007, e
+"sem refatoracao oportunista". Registrado como nota, nao como falha: o
+padrao de verificacao aplicavel a task (typecheck + test) passou 5/5 e
+294/294.

@@ -1,0 +1,38 @@
+=== verify 1: inspect-tile basico (header/stats/bbox/distribuicoes/min-max) ===
+[inspect-tile] inspecionando ./tmp/synthetic/tiles/0/0/0/0.bin
+tile: ./tmp/synthetic/tiles/0/0/0/0.bin
+header: magic 0x47554e49 (INUG) | schema v2 | depth 0 | stars 1000 | reserved 0
+bbox: min [-2013,-2175,-332] max [1881,2440,279]
+color: dwarf_blue 733 | dwarf_white 136 | giant_yellow 73 | giant_orange 46 | supergiant_red 12
+brightness: Ia 66 | Ib 51 | II 105 | III 110 | IV 313 | V 355
+metricMass: min 0 max 84829 (u32)
+metricRecent: min 0 max 38508 (u32)
+metricImpact: min 0 max 948 (u32)
+radius: min 0 max 291.25 (f32)
+galaxy: nao validado (sem manifest) — ids distintos: 0,1,2,3,4,5,6,7,8,9,10,11
+anomalias: 0
+
+=== verify 2: --stars 3 (tabela) ===
+metricRecent: min 0 max 38508 (u32)
+metricImpact: min 0 max 948 (u32)
+radius: min 0 max 291.25 (f32)
+galaxy: nao validado (sem manifest) — ids distintos: 0,1,2,3,4,5,6,7,8,9,10,11
+estrelas (3 de 1000):
+devId   pos                       galaxy      color           brightness  radius    mass      recent    impact  
+     1  [115.04,-672.82,-71.84]   2           dwarf_blue      V                  1         1         0        16
+     2  [116.26,-697.98,-66.68]   2           dwarf_blue      IV              1.41         2         1         3
+     3  [251.17,-724.13,-72.96]   2           dwarf_blue      IV              5.92        35         8       948
+anomalias: 0
+
+=== verify 3: --manifest (validacao de galaxyId + nomes) ===
+metricMass: min 0 max 84829 (u32)
+metricRecent: min 0 max 38508 (u32)
+metricImpact: min 0 max 948 (u32)
+radius: min 0 max 291.25 (f32)
+galaxy: validado contra manifest (12 galaxias)
+estrelas (3 de 1000):
+devId   pos                       galaxy      color           brightness  radius    mass      recent    impact  
+     1  [115.04,-672.82,-71.84]   Python      dwarf_blue      V                  1         1         0        16
+     2  [116.26,-697.98,-66.68]   Python      dwarf_blue      IV              1.41         2         1         3
+     3  [251.17,-724.13,-72.96]   Python      dwarf_blue      IV              5.92        35         8       948
+anomalias: 0

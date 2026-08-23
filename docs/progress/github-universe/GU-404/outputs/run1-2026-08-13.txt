@@ -1,0 +1,13 @@
+[apply-opt-out] iniciando
+[apply-opt-out] opt_outs aplicado: 1 logins (1 resolvidos, 0 sem linha) — 1 devs, 0 orgs, 1 repos, 0 vinculos, 0 centrais desligados (216ms)
+apply-opt-out ok (217ms)
+  opt_outs: 1 logins (1 resolvidos)
+  excluidos: 1 devs, 0 orgs, 1 repos, 0 vinculos; 0 centrais desligados
+  re-inclusao: remover o login de opt_outs e rodar o proximo sync
+
+-- Conferencia pos-run:
+SELECT count(*) FROM devs WHERE dev_id = 4294967294;          => 0
+SELECT count(*) FROM repos WHERE repo_id = 4294967293;        => 0
+SELECT login FROM opt_outs;                                   => Gu404-Synthetic-User (pedido mantido)
+SELECT stage, status, rows FROM pipeline_runs WHERE stage='apply-opt-out';
+  apply-opt-out | done | 1

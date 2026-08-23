@@ -1,0 +1,96 @@
+# GU-204 — Comandos de verificacao (2026-08-05, data-engineer)
+
+Todos os comandos rodaram na raiz do monorepo, Windows PowerShell 5.1.
+Bancos locais: ClickHouse 24.8.14.39 (docker universe-clickhouse, HTTP 8123),
+Postgres 16 (docker universe-postgres).
+
+## 1. Preflight
+
+```bash
+Test-Path pnpm-workspace.yaml  # True
+Test-Path work/tasks.yaml      # True
+git status --porcelain         # MM cli.ts, MM index.ts, ?? language-worker.ts, ?? language-worker.test.ts
+# (trabalho do GU-204 em andamento retomado — unica mudanca da sessao)
+```
+
+## 2. Bug de copy-paste pego no teste de integracao (#7) e corrigido
+
+```bash
+pnpm --filter @gu/pipeline test src/enrich/language-worker.test.ts
+#  Test Files  1 failed (1)
+#       Tests  1 failed | 11 passed (12)
+#   1) integracao do worker com Postgres real > #7 ...  -> Severity FATAL code 3D000
+#      error: nao existe o banco de dados "universe_test_worker"
+
+# Causa: create/drop apontavam para 'universe_test' (copy-paste de
+# migrate.test.ts) mas o pool conectava em TEST_DATABASE='universe_test_worker'
+# (via recreatTestDb). O banco cobrado nunca era criado; alem disso o afterAll
+# dropava 'universe_test', o nome do migrate.test.ts que o comentario do proprio
+# arquivo (linha 17) manda evitar. Trocado o literal por `${TEST_DATABASE}`.
+```
+
+## 3. task.verify (testes do worker)
+
+```bash
+pnpm --filter @gu/pipeline test src/enrich/language-worker.test.ts
+#  Test Files  1 passed (1)
+#       Tests  17 passed (17)
+#   Duration  3.73s (transform 225ms, setup 0ms, import 737ms, tests 2.69s)
+#
+# 12 testes do worker (parseFullName 2, runOnce 5, runForever 5)
+#  + 5 testes de parse do CLI resolve-language (parseResolveLanguageArgs),
+#    precedente do GU-104 (parse CLI no arquivo da feature).
+#
+# O teste de integracao #7 roda contra Postgres REAL (universe_test_worker,
+# criado/dropado pelo proprio teste) com API mockada e GitHubClient REAL
+# (chaves RSA geradas em memoria):
+#   - fila de 1000 repos (fonte = ranking fake em ordem decrescente)
+#   - i%25==0  -> 404   (40 repos)
+#   - i%97==0  -> 403 secondary Retry-After 0 -> 200 no retry
+#   - repo-5   -> 403 Retry-After 1 (1s real, caminho do header)
+#   - demais   -> 200 com language/topics
+#   - assert: reposResolvedTotal=1000, byStatus {'200':960,'404':40},
+#     40 linhas com language NULL + topics NULL + http_status 404,
+#     rate-limited todos 200, e segundo worker runOnce reprocessa ZERO
+#     (reposResolvedTotal=0) — restart sem perder posicao.
+```
+
+## 4. Verificacao monorepo (nunca --filter sozinho)
+
+```bash
+pnpm -r typecheck
+# 5/5 pacotes — Done, sem erros, exit 0
+
+pnpm lint
+# 5/5 pacotes — Done, sem erros, exit 0
+# (rodada inicial pegou 3 no-unused-vars no language-worker.test.ts:
+#  import GitHubAppConfig nao usado, args '_repo'/'init' de callback — a regra
+#  ignora '^_' so para vars/caughtErrors, nao args. Corrigidos removendo o
+#  import e os args nao usados.)
+
+pnpm -r test
+# packages/schema:  6 files, 307 passed (307)
+# packages/pipeline: 14 files, 190 passed (190)
+# 497 testes verdes, 0 falhas — exit 0
+# (registra em outputs/suite-final.txt)
+```
+
+## 5. Estado final dos bancos dev
+
+```bash
+docker exec universe-postgres psql -U postgres -d universe -t -c "SELECT count(*) FROM repo_languages"
+# 0  (fila ainda nao consumida por um worker real ligado ao GitHub)
+docker ps --format "{{.Names}} {{.Status}}"
+# universe-postgres Up (healthy) | universe-clickhouse Up (healthy) | universe-minio Up (healthy)
+```
+
+## 6. Estado do git
+
+```bash
+git status --short
+#  M packages/pipeline/src/cli.ts                 (subcomando resolve-language + parse)
+#  M packages/pipeline/src/index.ts               (export ./enrich/language-worker.js)
+#  ?? packages/pipeline/src/enrich/language-worker.ts     (deliverable)
+#  ?? packages/pipeline/src/enrich/language-worker.test.ts (deliverable, 17 testes)
+#  (work/tasks.yaml e work/progress.md atualizados no fim do workflow)
+```

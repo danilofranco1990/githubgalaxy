@@ -1,0 +1,13 @@
+=== pnpm --filter @gu/pipeline test src/build-universe.test.ts (30/30) ===
+ Test Files  1 passed (1)
+      Tests  30 passed (30)
+   Start at  10:28:27
+   Duration  1.39s (transform 487ms, setup 0ms, import 898ms, tests 135ms, environment 0ms)
+
+
+=== cli.test.ts (3/3) ===
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  10:28:29
+   Duration  1.51s (transform 614ms, setup 0ms, import 1.18s, tests 6ms, environment 0ms)
+

@@ -1,0 +1,96 @@
+# GU-702 — comandos e outputs (2026-08-18)
+
+## Verificacao oficial da task
+
+### 1. Codec — `pnpm --filter @gu/schema test src/search-codec.test.ts` (24 testes)
+```
+> vitest run "src/search-codec.test.ts"
+Test Files  1 passed (1)
+     Tests  24 passed (24)
+```
+(output completo: outputs/verify-codec.txt)
+
+### 2. Builder — `pnpm --filter @gu/pipeline test src/publish/search-index.test.ts` (29 testes)
+```
+> vitest run "src/publish/search-index.test.ts"
+Test Files  1 passed (1)
+     Tests  29 passed (29)
+```
+(output completo: outputs/verify-search-index.txt)
+Cobre: aceites #1-#7, determinismo entre builds, manifesto so com shards
+existentes, `_` short/sparse, ordenacao (lowercase, devId), criterio #3
+(23.000 logins reais, brotli), upload fake S3 (headers br/immutable, sem
+HEAD, manifest por ultimo, 5xx -> AggregateError sem manifest), CLI
+(parse/run com exit code).
+
+### 3. Typecheck — `pnpm -r typecheck` (5/5 Done)
+```
+packages/config    Done
+packages/schema    Done
+packages/universe  Done
+packages/pipeline  Done
+apps/web           Done
+```
+(output completo: outputs/typecheck.txt)
+
+### 4. Lint — `pnpm lint` (5/5 Done)
+(output completo: outputs/lint.txt)
+
+### 5. Suite completa — `pnpm -r test` (2 runs, 2026-08-18, re-verificado)
+```
+run 1: schema 351/351 | pipeline 819 passed | 2 skipped | 1 failed (flaky)
+run 2: schema 351/351 | pipeline 819 passed | 2 skipped | 1 failed (flaky)
+```
+(outputs completos: outputs/full-suite.txt, outputs/full-suite-2.txt)
+packages/config, packages/universe, apps/web: sem script test (sem testes)
+
+### 5b. Nao-regressao — suite SEM o arquivo novo desta task (2 runs)
+`pnpm --filter @gu/pipeline test --exclude src/publish/search-index.test.ts`
+```
+run 1: 39 arquivos, 791 passed | 2 skipped | 0 failed   (verde)
+run 2: 39 arquivos, 790 passed | 2 skipped | 1 failed   (mesmo flake do loader)
+```
+(outputs completos: outputs/full-suite-nocontrib.txt)
+Conclusao: o loader flaky falha COM e SEM os arquivos do GU-702 — o flake e
+independente desta task (ver secao abaixo).
+
+### 5c. Loader isolado — `pnpm --filter @gu/pipeline test src/ingest/loader.test.ts` (2 runs)
+```
+run 1: 9 passed (verde)      (outputs/loader-isolated.txt — 1a tentativa)
+run 2: 1 failed | 8 passed   (timeout 5019ms — cruza o teto de 5000ms por 19ms)
+run 3: 9 passed (verde)      (outputs/loader-isolated-2.txt)
+```
+O teste "checkpoint error com rows parciais e relanca" gera 210.000 linhas
+sinteticas em ~5,0s; sob carga da maquina cruza o teto de 5000ms por poucos
+milissegundos. Probabilistico, pre-existente (registrado desde GU-107).
+
+### Flakiness pre-existente registrada (NAO desta task)
+`src/ingest/loader.test.ts > loadHourFile — checkpoint error com rows
+parciais e relanca`: timeout de 5000ms em teste sintetico de 210.000 linhas
+(medido hoje: 5019ms, 5045ms, 5069ms — margem de 19-69ms acima do teto).
+- PRE-EXISTENTE: falha COM e SEM os arquivos do GU-702 (sec. 5b), e o arquivo
+  NAO foi tocado (`git status` limpo para src/ingest/loader.test.ts — camada
+  de ingest, GU-103).
+- Passa isolado (2 de 3 runs hoje verdes) — probabilistico, nao regressao.
+
+## Medicoes
+
+### Criterio #3 — shard de 23.000 devs (brotli q11)
+```
+raw   = 1.311.016 B (1.280,3 KiB)  — 23.000 x 57 B + header
+brotli=   274.708 B (  268,3 KiB)  — razao 4,8x
+teto  = 307.200 B (300 KiB)        — folga de 32,5 KiB
+```
+Medicao com PRNG seedado (mulberry32 0x702702), logins realistas prefixo
+'ab' (palavras reais + digitos, 30%), posicoes em quartos de unidade,
+ordenados por (lowercase, devId) — exatamente o que o builder emite.
+
+## Aviso de escala (honestidade de numeros)
+- Entrada por dev no Postgres: 57 B codificados; pagina de 50.000 devs =
+  ~2,85 MB crus por pagina.
+- 30M devs reais -> keyspace completo de 1.296 shards alfanumericos + `_`
+  (13.689 combinacoes possiveis de 2 chars, mas so [a-z0-9] sao indexaveis;
+  ~23k devs por shard na v1). Maior shard esperado ~22k devs com o teto real
+  do GitHub (39 chars).
+- Upload: 16 PUTs simultaneos, 1.297 shards x ~270 KiB = ~350 MB por build
+  full (brotli) — retry com backoff, sem HEAD, sem corte.

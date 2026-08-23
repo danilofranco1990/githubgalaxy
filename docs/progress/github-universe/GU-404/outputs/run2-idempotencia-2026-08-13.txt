@@ -1,0 +1,8 @@
+[apply-opt-out] iniciando
+[apply-opt-out] opt_outs aplicado: 1 logins (0 resolvidos, 1 sem linha) — 0 devs, 0 orgs, 0 repos, 0 vinculos, 0 centrais desligados (139ms)
+[apply-opt-out]   opt-out sem linha em devs/orgs: gu404-synthetic-user (ja excluido, nunca sincronizado ou renomeado)
+apply-opt-out ok (139ms)
+  aviso: 1 logins sem linha em devs/orgs (nunca sincronizados, ja excluidos ou renomeados — contados, nunca silenciosos)
+
+-- O mesmo pedido de novo nao exclui duas vezes (idempotente, regra 6: contado, nunca silencioso).
+-- Sem linhas em opt_outs ele registraria "opt_outs vazio" e seguiria como sucesso.

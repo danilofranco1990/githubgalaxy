@@ -1,0 +1,12 @@
+Scope: 5 of 6 workspace projects
+packages/config typecheck$ tsc --noEmit
+packages/config typecheck: Done
+packages/schema typecheck$ tsc --noEmit
+packages/schema typecheck: Done
+packages/universe typecheck$ tsc --noEmit
+packages/pipeline typecheck$ tsc --noEmit
+packages/universe typecheck: Done
+packages/pipeline typecheck: Done
+apps/web typecheck$ tsc --noEmit
+apps/web typecheck: Done
+typecheck exit: 0

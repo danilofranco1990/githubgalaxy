@@ -1,0 +1,24 @@
+{
+  "profile": "reference",
+  "budgetEnforced": true,
+  "generatedAt": "2026-08-23T04:48:08.402Z",
+  "commitSha": "74dee73+GU-808-working-tree",
+  "viewport": "1920x1080",
+  "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 (0x00002184) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "softwareRenderer": false,
+  "starsLoaded": 5000000,
+  "starsVisible": 500000,
+  "expectedDrawCalls": 62,
+  "drawCallsPerFrame": 62,
+  "bootTimeMs": 1003.7,
+  "jsMemoryPeakMB": 91.9,
+  "gpuMemoryEstimateMB": 8.1,
+  "totalFrames": 7612,
+  "fpsAvg": 262.4,
+  "fpsP1": 36.2,
+  "fpsSamples": 7582,
+  "budget": {
+    "passed": true,
+    "failures": []
+  }
+}

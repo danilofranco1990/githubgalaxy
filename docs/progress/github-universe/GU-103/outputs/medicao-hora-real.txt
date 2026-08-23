@@ -1,0 +1,20 @@
+GU-103 — Medicao com hora real do GH Archive (2026-07-30-14)
+
+Arquivo: data/gharchive/2026-07-30-14.json.gz
+  19,2 MB gz | ~98 MB descomprimido | 160.455 linhas
+
+Script (temporario, removido apos uso): packages/pipeline/tmp-measure-gu103.ts
+  createClient(clickhouseConfigFromEnv()) + Pool local
+  loadHourFile(file, 2026-07-30T14:00:00Z, { clickhouse, pool }) x2
+  SELECT count(), uniqExact(event_id) apos cada rodada
+
+Saida:
+
+[ingest] hora 2026-07-30-14: 158340 linhas em 2 batches (2115 filtradas, 0 malformadas, 0 duplicatas, 0 clamps de distinct_size)
+RESULT_1 {"target":"2026-07-30-14","skipped":false,"repaired":false,"lines":160455,"parsed":158340,"filtered":2115,"malformed":0,"duplicateIds":0,"clampedDistinctSize":0,"inserted":158340,"batches":2,"elapsedMs":3924}
+wall_1: 3924ms
+CH_after_first {"c":"158340","u":"158340"}
+[ingest] hora 2026-07-30-14 ja processada (checkpoint done, 158340 linhas) — pulando
+RESULT_2 (reprocessar mesma hora) {"target":"2026-07-30-14","skipped":true,"repaired":false,"lines":0,"parsed":0,"filtered":0,"malformed":0,"duplicateIds":0,"clampedDistinctSize":0,"inserted":0,"batches":0,"elapsedMs":3}
+CH_after_second {"c":"158340","u":"158340"}
+events/s: 40352

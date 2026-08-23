@@ -1,0 +1,15 @@
+-- Re-inclusao (aceite #6): DELETE FROM opt_outs + re-INSERT do dev, depois o run:
+
+> DELETE FROM opt_outs WHERE login = 'Gu404-Synthetic-User';      -- DELETE 1
+> INSERT INTO devs ... VALUES (4294967294, 'gu404-synthetic-user', ...);  -- INSERT 0 1
+
+[apply-opt-out] iniciando
+[apply-opt-out] opt_outs vazio — nada a excluir; registro do run em pipeline_runs
+apply-opt-out ok (101ms)
+
+-- Conferencia: o dev volta ao universo no proximo sync (re-inclusao funcionando)
+SELECT login FROM devs WHERE dev_id = 4294967294;
+  gu404-synthetic-user
+
+-- Cleanup apos a evidencia: DELETE dev sintetico + DELETE pipeline_runs de evidencia
+-- (a fatia local ficou como estava: 607 devs reais intocados).

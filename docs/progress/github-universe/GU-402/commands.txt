@@ -1,0 +1,63 @@
+# GU-402 — Comandos executados e saidas resumidas (2026-08-13)
+
+Ambiente: bash, cwd = raiz do monorepo. Stack local (Docker Desktop): postgres 16 na porta 5434
+(banco `universe`), clickhouse 8123/9100 (MV `mv_dev_language_monthly` vazia — nenhuma hora
+ingerida ainda).
+
+## 1. Verificacao oficial da task (comando do verify)
+
+    > PGPORT=5434 pnpm --filter @gu/pipeline test src/classify/galaxy.test.ts --no-cache
+
+    Test Files  1 passed (1)
+         Tests  33 passed (33)
+
+## 2. Typecheck do monorepo inteiro (vitest nao checa tipos — passo separado obrigatorio)
+
+    > pnpm -r typecheck
+    packages/pipeline typecheck: Done  (todas as 6 packages: Done)
+
+## 3. Suite completa recursiva (schema + pipeline + universe + web)
+
+    > pnpm -r test
+    @gu/schema:    307 passed (6 files)
+    @gu/pipeline:  391 passed (23 files)
+    Total: 698/698
+
+## 4. Migration 009 aplicada ao banco local
+
+    > PGPORT=5434 pnpm --filter @gu/pipeline migrate:up
+    schema_migrations: 1 applied, 8 skipped
+
+## 5. CLI real sobre Postgres local (607 devs, MV vazia — caminho da varredura final)
+
+    1o run  > PGPORT=5434 PGDATABASE=universe pnpm pipeline classify-galaxies
+      # saida completa em outputs/distribution-2026-08-13.txt
+    [classify-galaxies] varredura do zero (primeiro run)
+    [classify-galaxies] 607 devs sem linha na MV marcados como 'unknown' (varredura final)
+    [classify-galaxies] run concluido: 0 varridos, 0 alterados, 0 ja corretos, 607 varridos-unknown (291ms)
+    classify-galaxies ok (0 paginas, 291ms)
+      devs: 0 varridos (0 alterados, 0 ja corretos)
+      varredura final: 607 devs sem linha na MV -> unknown
+      galaxias:
+      soma galaxias: 0 (== scanned: true)
+      cursor: 0 (retomada de 0)
+
+    2o run (idempotencia da varredura — guard `galaxy_id IS NULL`)
+    [classify-galaxies] varredura do zero (run anterior concluido)
+    [classify-galaxies] run concluido: 0 varridos, 0 alterados, 0 ja corretos, 0 varridos-unknown (574ms)
+
+    Conferencia no banco:
+    > SELECT galaxy_id, count(*) FROM devs GROUP BY galaxy_id;  => unknown | 607
+    > SELECT status, rows FROM pipeline_runs WHERE stage='classify-galaxies'; => done | 0
+
+## 6. Bug real encontrado pelo CLI (registrado no summary)
+
+    Primeira execucao do CLI falhou com `relation "galaxy_processed" does not exist`:
+    a varredura final rodava DEPOIS do `finally` que derrubava a TEMP table. Corrigido
+    (varredura dentro do try) e re-testado (33/33 + suite completa).
+
+## 7. Limpeza
+
+    - Nenhum banco descartavel foi criado; o banco `universe` local recebeu so a migration 009
+      (forward-only, registrada em schema_migrations) e as colunas galaxy_id/languages_percentages
+      dos 607 devs (estado esperado do primeiro run da task).

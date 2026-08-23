@@ -1,0 +1,13 @@
+=== dry-run real (stack local, PGPORT=5434) ===
+cobertura de linguagem (janela 2024-08..2026-08, 24 meses)
+  commits: 0/0 resolvidos -> INDISPONIVEL
+  pushes:  0/110728567 resolvidos (peso sempre disponivel)
+  metrica de commits (GU-109): unavailable
+  repos com language resolvida: 0
+  por linguagem (somente com commits > 0 na janela):
+    (nenhuma)
+[build-universe] historico de cobertura persistido (language_coverage_history)
+build-universe abortado: gate de cobertura de linguagem NAO VERIFICADO: cobertura da metrica de commits e 'unavailable' (esperado 'complete'). A janela contem eventos do formato novo do GH Archive sem contagem de commits (ADR-20260802) — re-source a metrica antes de publicar; o gate nunca passa com "85% maquiado".
+build-universe ok (217ms, dry-run — sem upload nem ponteiro)
+  lock: nao usado (dry-run)
+  coverage-gate: SEM MEDICAO (aborta) (commits resolvidos 0 de 0; gate >= 85%)

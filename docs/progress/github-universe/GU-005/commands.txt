@@ -1,0 +1,180 @@
+GU-005 — comandos executados e resultados
+Data: 2026-07-30
+Ambiente: Windows 11, Node v22.13.1, pnpm 10.32.1, TypeScript 5.9.3, Vitest 4.1.10, Zod 4.4.3
+Branch: feat/gu-001-scaffold-monorepo
+
+================================================================================
+0) PREFLIGHT — PASSOU DE PRIMEIRA (primeira vez em 4 tasks)
+================================================================================
+
+$ git status --porcelain
+  (vazio)                       ARVORE LIMPA
+
+  Nota: GU-002, GU-003 e GU-004 falharam aqui, todas pelo mesmo motivo (a task
+  anterior inteira sem commit). O /commit ao fim de GU-004 quebrou o padrao.
+
+$ ls pnpm-workspace.yaml work/tasks.yaml
+  pnpm-workspace.yaml   work/tasks.yaml        marcador do monorepo OK
+
+$ python -c "<sanidade do backlog>"
+  backlog OK - 76 tasks
+  meta.slug = github-universe
+
+  GU-005 | TODO | dependsOn: [GU-002]
+  GU-002 | DONE     -> dependencia satisfeita
+
+================================================================================
+1) CONTEXTO — a task referencia campos que NAO estao no ADR
+================================================================================
+
+O ADR-tiles (secao "Manifest") mostra meta com 3 campos:
+  { total_devs, total_repos, total_orgs }
+
+O aceite de GU-005 pede 7:
+  { total_devs, total_repos, total_orgs, total_nebulas,
+    constellations_included, nebulas_included, language_coverage_pct }
+
+E pede galaxies[] + nebulas[] + constellations[], onde o ADR so tem galaxies[].
+
+Origem de cada campo, rastreada em work/tasks.yaml antes de escrever codigo:
+
+  nebulas[]                 -> GU-405 (top 20 topics por galaxia, massa min 500 repos)
+  constellations[]          -> GU-406 (top 2000 orgs por soma de commits)
+  total_orgs vs
+    constellations_included -> GU-406: "Documentado no manifest quantas orgs
+                               existem no total vs quantas estao incluidas — o
+                               recorte e visivel, nao silencioso"
+  language_coverage_pct     -> GU-205 (gate de release >= 85%)
+
+CONCLUSAO: o criterio 3 e a regra inviolavel #6 codificada no contrato. Nao e
+campo de telemetria — e o que impede o recorte de GU-405/GU-406 de parecer
+cobertura completa.
+
+================================================================================
+2) DECISAO NECESSARIA — schema_version
+================================================================================
+
+ADR-tiles, manifest:      "schema_version": "2.0.0"    (semver string)
+ADR-tiles, header tile:    schema_version 2            (u16, TILE_SCHEMA_VERSION)
+
+Nenhum ADR define o que e "incompativel", e o criterio 6 exige testar isso.
+
+DECISAO (de GU-005, nao do ADR): mesma versao de formato em dois lugares. O tile
+so cabe u16, entao guarda o major; o manifest cabe semver completo.
+Compatibilidade = major(schema_version) === TILE_SCHEMA_VERSION.
+
+Nao foi criada segunda constante de versao — TILE_SCHEMA_VERSION e importado.
+Diferente de GU-004, aqui NAO houve contradicao entre criterios (so ausencia de
+definicao), entao segui sob premissa declarada em vez de parar.
+
+================================================================================
+3) IMPLEMENTACAO — agent data-engineer
+================================================================================
+
+$ pnpm --filter @gu/schema add zod
+  zod 4.4.3 em "dependencies" (NAO devDependencies — e codigo de producao)
+
+  packages/schema/src/manifest.ts        (novo)
+  packages/schema/src/manifest.test.ts   (novo, 132 testes)
+  packages/schema/src/index.ts           (+1 linha de export)
+  packages/schema/package.json           (+zod)
+  pnpm-lock.yaml
+
+================================================================================
+4) VERIFICACAO INDEPENDENTE — fora da suite do agent
+================================================================================
+
+Script proprio importando o pacote (scratchpad, nao versionado), para nao
+depender das assercoes escritas por quem escreveu o schema:
+
+$ npx tsx <scratchpad>/gu005check.mts
+
+  --- 1. NUNCA LANCA (criterio 5) ---
+  null             -> ok=false code=INVALID_SHAPE
+  undefined        -> ok=false code=INVALID_SHAPE
+  0                -> ok=false code=INVALID_SHAPE
+  NaN              -> ok=false code=INVALID_SHAPE
+  string vazia     -> ok=false code=MALFORMED_JSON
+  array            -> ok=false code=INVALID_SHAPE
+  objeto vazio     -> ok=false code=INVALID_SHAPE
+  JSON invalido    -> ok=false code=MALFORMED_JSON
+  json "null"      -> ok=false code=INVALID_SHAPE
+  true             -> ok=false code=INVALID_SHAPE
+  getter hostil    -> ok=false code=VALIDATION_THREW
+  -> 11 de 11 entradas hostis devolvem Result. NENHUMA propaga excecao.
+     O getter hostil e o caso que safeParse sozinho NAO cobre.
+
+  --- 2. manifest canonico do ADR --- ok = true
+  --- 3. string JSON tambem aceita  --- ok = true
+
+  --- 4. RECORTE (criterio 3, regra inviolavel #6) ---
+  included > total (orgs)      -> rejeitado
+  included > total (nebs)      -> rejeitado
+  length != included (const)   -> rejeitado
+  length != included (nebs)    -> rejeitado
+  -> as 4 mentiras possiveis sobre o proprio recorte sao barradas
+
+  --- 5. schema_version (TILE_SCHEMA_VERSION = 2) ---
+  2.0.0    -> ok=true
+  2.9.13   -> ok=true                          (forward-compat de minor/patch)
+  3.0.0    -> ok=false SCHEMA_VERSION_INCOMPATIBLE
+  1.0.0    -> ok=false SCHEMA_VERSION_INCOMPATIBLE
+  abc      -> ok=false INVALID_SHAPE
+  ''       -> ok=false INVALID_SHAPE
+
+  --- 6. campo faltando --- sem tile_index_url -> ok=false INVALID_SHAPE
+  --- 7. coverage --- -1 rejeita | 0 aceita | 100 aceita | 100.1 rejeita
+
+================================================================================
+5) MUTACAO — os testes conseguem falhar?
+================================================================================
+
+O agent reportou 13/13 mortas. Reproduzi as duas de maior valor:
+
+$ desativar guarda `constellations_included > total_orgs`
+$ pnpm --filter @gu/schema test --no-cache
+  Test Files  1 failed | 4 passed (5)
+       Tests  2 failed | 270 passed (272)      -> MORTA
+
+$ renomear tile_index_url -> tileIndexUrl (quebra o wire format)
+$ pnpm --filter @gu/schema test --no-cache
+  Test Files  1 failed | 4 passed (5)
+       Tests  39 failed | 233 passed (272)     -> MORTA
+
+$ restaurado; pnpm --filter @gu/schema test --no-cache
+  Test Files  5 passed (5)
+       Tests  272 passed (272)                 -> suite limpa
+
+Caminhos ABSOLUTOS nas duas rodadas — o Bash mantem cwd entre chamadas e em
+GU-004 isso produziu um falso "sobreviveu" (registrado la).
+
+================================================================================
+6) VERIFY DECLARADO NA TASK
+================================================================================
+
+$ pnpm --filter @gu/schema test
+  Test Files  5 passed (5)
+       Tests  272 passed (272)
+
+task.verify de GU-005 e so o --filter, sem typecheck. Mesma lacuna medida no
+verify de GU-004 (follow-up prazo=GU-008 em aberto). Rodados os dois -r:
+
+$ pnpm -r typecheck          # vitest e cego a tipos — passo separado obrigatorio
+  config, schema, pipeline, universe, web -> Done (5 pacotes, 0 erros)
+
+$ pnpm -r test --no-cache
+  packages/schema test:  Test Files  5 passed (5)
+  packages/schema test:       Tests  272 passed (272)
+
+$ pnpm lint
+  ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Command "lint" not found
+  -> nao existe script lint em nenhum package.json. Escopo de GU-008 (TODO),
+     nao regressao desta task. Ja registrado no verify de GU-004.
+
+CONTAGEM DE TESTES POR ARQUIVO (medida, nao estimada):
+  classification.test.ts   48
+  constants.test.ts         7
+  entities.test.ts         20
+  tile-codec.test.ts       65
+  manifest.test.ts        132   <- novo
+  TOTAL                   272   (eram 140; nenhuma queda silenciosa)

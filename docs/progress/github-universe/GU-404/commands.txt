@@ -1,0 +1,85 @@
+# GU-404 — Comandos executados e saidas resumidas (2026-08-13)
+
+Ambiente: bash, cwd = raiz do monorepo. Stack local (Docker Desktop): `universe-postgres`
+publicado na porta 5434 (compose: 5434 -> 5432 interno), banco `universe`. Todas as
+invocacoes do pipeline usam `PGPORT=5434` (GU-109).
+
+## 1. Verificacao oficial da task (comando do verify)
+
+    > PGPORT=5434 pnpm --filter @gu/pipeline test src/classify/opt-out.test.ts --no-cache
+
+    Test Files  1 passed (1)
+         Tests  16 passed (16)   (13 unit/fakes + 3 integracao contra PG real)
+    [outputs/verify-official.txt]
+
+## 2. Typecheck do monorepo inteiro (vitest nao checa tipos — passo separado obrigatorio)
+
+    > pnpm -r typecheck
+    packages/pipeline typecheck: Done  (todas as packages: Done)
+
+    > pnpm lint
+    (todas as packages: Done)
+
+## 3. Suite completa recursiva (schema + pipeline)
+
+    > pnpm -r test
+    @gu/schema:    307 passed (6 files)
+    @gu/pipeline:  435 passed (25 files)
+    Total: 742/742  (era 725; +16 da task)
+
+## 4. Migration 011 aplicada ao banco local
+
+    > PGPORT=5434 pnpm --filter @gu/pipeline migrate:up
+    schema_migrations: 1 applied, 10 skipped   (011_opt_outs.sql)
+
+    > SELECT version FROM schema_migrations WHERE version LIKE '011%';
+      011_opt_outs.sql
+    > SELECT count(*) FROM opt_outs;   => 0
+
+## 5. Testes de integracao contra PG real (banco efemero gu404_opt_out_test, dropado no fim)
+
+    > PGPORT=5434 pnpm --filter @gu/pipeline exec vitest run src/classify/opt-out.test.ts -t "integracao"
+    Tests  3 passed (13 skipped)   [outputs/integration-pg-real.txt]
+
+    O describe de integracao (quando PGPORT/PGHOST apontam para um PG de verdade):
+      - aplica migrations 001..011 no banco efemero (cobre o DDL da 011),
+      - devs/orgs/repos/org_members/central_dev_id reais, executa applyOptOut(),
+      - confere delecao em devs+repos+vinculos+org, re-inclusao e run em pipeline_runs.
+
+## 6. CLI real sobre a stack local (3 runs, dev sintetico gu404-synthetic-user)
+
+Setup do cenario (sem tocar os 607 devs reais da fatia): dev sintetico
+dev_id=4294967294 + repo dele + pedido em opt_outs com caixa diferente
+('Gu404-Synthetic-User' vs login em lower — resolucao case-insensitive).
+
+    1o run  > PGPORT=5434 pnpm pipeline apply-opt-out
+      # saida completa em outputs/run1-2026-08-13.txt
+      - opt_outs aplicado: 1 logins (1 resolvidos, 0 sem linha)
+      - 1 devs, 0 orgs, 1 repos, 0 vinculos, 0 centrais desligados (216ms)
+      - conferencia no banco: dev=0, repo=0, opt_outs=1 (pedido nao some —
+        idempotente), pipeline_runs apply-opt-out/devs done rows=1
+
+    2o run  > PGPORT=5434 pnpm pipeline apply-opt-out
+      # saida completa em outputs/run2-idempotencia-2026-08-13.txt
+      - 0 resolvidos, 1 sem linha — logado: "ja excluido, nunca sincronizado
+        ou renomeado"; relatorio mostra aviso; zero DELETE; NAO e erro
+
+    3o run (re-inclusao)  > DELETE FROM opt_outs; re-INSERT dev; apply-opt-out
+      # saida completa em outputs/run3-reinclusao-2026-08-13.txt
+      - "opt_outs vazio — nada a excluir; registro do run em pipeline_runs"
+      - conferencia: dev gu404-synthetic-user PRESENTE — re-inclusao funcionando
+
+    Cleanup: dev sintetico e runs de evidencias removidos (fatia como estava).
+
+## 7. Sequencia de exclusao FK-safe conferida no banco real
+
+Ordem das SQLs (DELETE_REPOS -> DELETE_ORG_MEMBERS -> DETACH_ORG_CENTRAL ->
+DELETE_ORGS -> DELETE_DEVS): repos e vinculos saem ANTES do dev porque
+repos.owner_dev_id e org_members.(dev_id,org_id) sao FK NO ACTION — o teste de
+integracao verifica isso ao deletar dev+org com repos e membros reais.
+
+## 8. Tiles
+
+O tiling (GU-406) ainda nao existe; o aceite "nao aparecem em nenhum tile" e
+garantido por construcao: opt-out roda antes da espacializacao (regra 8) e o
+tiler le a mesma fatia ja limpa — o teste do GU-406 usa devs como fonte unica.

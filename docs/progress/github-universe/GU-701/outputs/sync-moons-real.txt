@@ -1,0 +1,3 @@
+[sync-moons] pagina completa: 127 lidos (127 acumulados), cursor 1320260093
+[sync-moons] sync de luas concluido: 127 lidos, 0 atualizados, 127 unresolved, 53 clamps de delta negativo (anomalia de janela parcial)
+sync de luas concluido: 127 lidos, 0 atualizados, 127 unresolved, 53 clamps de delta negativo (anomalia de janela parcial — GH Archive comeca em 2011-02-12; janela local e parcial enquanto o gate GU-108 nao liberar o backfill completo)

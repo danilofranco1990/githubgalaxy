@@ -1,0 +1,95 @@
+name: Universe performance
+
+on:
+  pull_request:
+    paths:
+      - 'packages/universe/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/universe-perf.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: universe-perf-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLAYWRIGHT_BROWSERS_PATH: '0'
+
+jobs:
+  smoke:
+    name: Deterministic WebGL smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install pinned Chromium with Linux dependencies
+        run: pnpm --filter @gu/universe exec playwright install --with-deps chromium
+
+      # SwiftShader is intentional here. This job proves WebGL2 boot, shader compilation,
+      # 5M loaded / LOD-limited visibility, runtime draw calls and the budget logic. It
+      # never treats software-rendered FPS as a hardware baseline.
+      - name: Run deterministic performance smoke
+        run: pnpm --filter @gu/universe test:perf:smoke
+
+      - name: Upload smoke metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gu-808-smoke-${{ github.sha }}
+          path: packages/universe/test-results/gu808/
+          if-no-files-found: warn
+
+  reference-gpu:
+    name: Reference GPU budget (5M loaded / 500k visible)
+    # Fork PRs must never execute untrusted code on the owner's machine. Same-repo PRs
+    # are trusted in this solo repository; workflow_dispatch also supports baselines.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Windows, X64, gu-reference-gpu]
+    timeout-minutes: 15
+    # Use cmd for generated run-step scripts instead of weakening the host PowerShell policy.
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      # The job is restricted to trusted same-repo code above. Preserve the persistent
+      # pnpm workspace: git clean -ffdx takes most of this Windows runner's job timeout.
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install pinned Chromium
+        run: pnpm --filter @gu/universe exec playwright install chromium
+
+      - name: Enforce 1080p reference budget
+        run: pnpm --filter @gu/universe test:perf
+
+      - name: Upload reference metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gu-808-reference-${{ github.sha }}
+          path: packages/universe/test-results/gu808/
+          if-no-files-found: error

@@ -1,0 +1,31 @@
+# GU-403 — Classify black holes — 1o run (2026-08-13)
+
+Comando:
+
+    > PGPORT=5434 pnpm pipeline classify-black-holes
+
+Saida (resumo; log de devs "sem linha em devs" omitido — sao 4.730.198 linhas,
+uma por dev do stream fora da fatia local devs, regra 6):
+
+    [classify-black-holes] ancora 2026-08-03T00:59:59.000Z; janela de 24 meses comeca em 2024-08-03 00:59:59 (dev: nada vira buraco negro — todos os eventos estao a < 12m da ancora)
+    [classify-black-holes] pagina 95: 30557 devs (4730557 acumulados, 359 alterados, 0 corretos), cursor 312292412
+    [classify-black-holes] 248 devs fora do universo marcados in_universe=false (varredura final)
+    [classify-black-holes] run concluido: 4730557 varridos, 359 alterados, 0 ja corretos, 248 fora do universo (125898ms)
+    classify-black-holes ok (95 paginas, 125898ms)
+      devs: 4730557 varridos (359 alterados, 0 ja corretos)
+      varredura final: 248 devs fora do universo (in_universe=false)
+      aviso: 4730198 devs do streaming sem linha em devs (opt-out/deletados? — contados, nunca silenciosos)
+      estados: star=4730557, black-hole=0, out=0
+      soma estados: 4730557 (== scanned: true)
+      ancora: 2026-08-03T00:59:59.000Z
+
+Post-condicao no banco:
+
+    SELECT is_black_hole, in_universe, count(*) FROM devs GROUP BY 1,2;
+     f | f | 248     (fora do universo: membros de org sem evento na janela)
+     f | t | 359     (no universo, estrela — todos com last_event_at gravado)
+
+    SELECT count(*) FILTER (WHERE last_event_at IS NOT NULL), min(last_event_at)::date, max(last_event_at)::date
+    FROM devs WHERE in_universe;   => 359 | 2026-07-03 | 2026-08-02
+
+    SELECT status, rows FROM pipeline_runs WHERE stage='classify-black-holes';  => done | 4730557

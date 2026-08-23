@@ -1,0 +1,13 @@
+
+> @gu/pipeline@0.0.0 test C:\Users\Danilo\Documents\Projetos\githubgalaxy\packages\pipeline
+> vitest run "src/publish/search-index.test.ts"
+
+
+ RUN  v4.1.10 C:/Users/Danilo/Documents/Projetos/githubgalaxy/packages/pipeline
+
+
+ Test Files  1 passed (1)
+      Tests  29 passed (29)
+   Start at  10:00:31
+   Duration  12.73s (transform 858ms, setup 0ms, import 1.62s, tests 10.70s, environment 0ms)
+
