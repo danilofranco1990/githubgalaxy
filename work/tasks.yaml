@@ -1572,23 +1572,33 @@ tasks:
   - GU-807
   - GU-806
   acceptance:
-  - Teste headless (Playwright + WebGL) carrega universo sintetico de 5M estrelas
+  - Teste headless (Playwright + WebGL) carrega universo sintetico de 5M estrelas e
+    renderiza conjunto visivel deterministico de 500k estrelas em tiles de 8192
   - Mede fps medio e p1 (pior 1%) durante um percurso de camera roteirizado
-  - 'GATE: falha se fps medio < 50 ou p1 < 30 a 1080p na maquina de referencia do
-    CI'
+  - 'GATE de hardware: falha se fps medio < 50 ou p1 < 30 a 1080p no runner
+    self-hosted gu-reference-gpu; renderer por software falha alto'
   - 'Mede tambem: pico de memoria JS, memoria de GPU estimada, draw calls por frame,
     tempo de boot ate primeiro frame'
   - Resultados versionados em docs/progress para acompanhar regressao ao longo do
     tempo
-  - Roda em CI em cada PR que toque packages/universe
+  - 'CI em dois niveis: smoke deterministico em cada PR que toque packages/universe;
+    gate GPU em PR do proprio repositorio ou workflow_dispatch, nunca em fork'
   verify:
+  - pnpm --filter @gu/universe test:perf:smoke
   - pnpm --filter @gu/universe test:perf
   filesHint:
-  - packages/universe/test/perf.spec.ts
+  - packages/universe/test/perf/perf.spec.js
+  - packages/universe/test/perf/perf-budget.js
+  - packages/universe/test/perf/synthetic-universe.html
+  - .github/workflows/universe-perf.yml
   status: TODO
   riskNotes:
   - 'R-06: sem gate automatizado, a degradacao de performance entra aos poucos e so
     aparece quando ja e cara de reverter'
+  - Runner GitHub-hosted usa SwiftShader e nao representa GPU; por decisao do owner em
+    2026-08-23, smoke e gate de hardware sao separados sem reduzir os limites 50/30
+  - Runner self-hosted nunca executa codigo de fork; labels e perfil estao em
+    docs/progress/github-universe/GU-808/reference-runner.md
 - id: GU-809
   agent: graphics-engineer
   title: Render de constelacoes e buracos negros

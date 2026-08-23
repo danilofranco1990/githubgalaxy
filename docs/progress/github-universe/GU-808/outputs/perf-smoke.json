@@ -1,0 +1,27 @@
+{
+  "profile": "smoke",
+  "budgetEnforced": false,
+  "generatedAt": "2026-08-23T04:48:26.221Z",
+  "commitSha": "74dee73+GU-808-working-tree",
+  "viewport": "1280x720",
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "softwareRenderer": true,
+  "starsLoaded": 5000000,
+  "starsVisible": 8192,
+  "expectedDrawCalls": 1,
+  "drawCallsPerFrame": 1,
+  "bootTimeMs": 819.9,
+  "jsMemoryPeakMB": 87.5,
+  "gpuMemoryEstimateMB": 0.1,
+  "totalFrames": 165,
+  "fpsAvg": 21.8,
+  "fpsP1": 9.2,
+  "fpsSamples": 155,
+  "budget": {
+    "passed": false,
+    "failures": [
+      "fps avg 21.8 < 50",
+      "fps p1 9.2 < 30"
+    ]
+  }
+}

@@ -41,6 +41,7 @@ tmp/
 npm-debug.log*
 coverage/
 .nyc_output/
+test-results/
 
 # Infra local
 infra/docker/volumes/

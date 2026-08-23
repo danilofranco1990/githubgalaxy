@@ -1,0 +1,76 @@
+GU-808 — comandos executados
+
+1. Sanidade do backlog
+
+python -c "...validacao YAML do /execute-task..."
+Resultado: backlog OK — 77 tasks.
+
+2. Instalacao do browser pinado
+
+$env:PLAYWRIGHT_BROWSERS_PATH = '0'
+corepack pnpm --filter @gu/universe exec playwright install chromium
+Resultado: Chromium/Headless Shell 151.0.7922.34 (Playwright 1.62.1) instalados.
+
+3. Testes puros e smoke WebGL
+
+$env:PLAYWRIGHT_BROWSERS_PATH = '0'
+corepack pnpm --filter @gu/universe test:perf:smoke
+Resultado: PASS — 7/7 testes puros; 5M carregadas; 8.192 visiveis; 1 draw call;
+155 amostras na evidencia final. FPS SwiftShader observado, nao usado como gate.
+
+4. Gate da GPU de referencia
+
+$env:PLAYWRIGHT_BROWSERS_PATH = '0'
+corepack pnpm --filter @gu/universe test:perf
+Resultado final: PASS — GTX 1660 / D3D11; 1920x1080; 5M carregadas; 500k visiveis;
+62 draw calls; FPS medio 262,4; p1 36,2; 7.582 amostras.
+
+Foram feitas duas repeticoes de estabilidade com o perfil final de 30s antes do baseline:
+267,6/49,6 e 266,7/47,0 (media/p1), ambas PASS.
+
+5. Typecheck global
+
+corepack pnpm -r typecheck
+Resultado: PASS — config, schema, pipeline, universe e web; 0 erros.
+
+6. Lint global
+
+corepack pnpm -r lint
+Resultado: PASS — 5 workspaces; 0 erros.
+
+7. Testes globais
+
+corepack pnpm -r test
+Resultado isolado: PASS — schema 351; universe 207; pipeline 820 passed / 2 skipped;
+web 36.
+
+Nota: uma execucao anterior foi invalidada porque dois comandos globais foram iniciados
+em paralelo e disputaram os mesmos bancos efemeros. Depois de confirmar zero processos
+Vitest ativos, a execucao isolada acima passou integralmente.
+
+8. Estado do GitHub runner
+
+gh auth login -h github.com
+gh auth status -h github.com
+Resultado: PASS — conta danilofranco1990 ativa; scopes gist, read:org, repo e workflow.
+
+gh api repos/danilofranco1990/githubgalaxy/actions/runners
+Resultado: PASS — DANILOPC-gu-reference-gpu online, busy=false; labels self-hosted,
+Windows, X64 e gu-reference-gpu.
+
+9. Instalacao do runner como servico Windows
+
+Pacote: actions-runner-win-x64-2.336.0.zip (103.253.740 bytes).
+SHA-256 verificado: d59123a43003e357b0805b5d0f611d0bd2f65ab67d51bd070dd4e7a0f685c162.
+Diretorio: C:\actions-runner-githubgalaxy.
+Servico: actions.runner.danilofranco1990-githubgalaxy.DANILOPC-gu-reference-gpu.
+
+O primeiro start retornou Windows 1068 porque o alias localizado de NetworkService tentou
+usar NETLOGON num computador em grupo de trabalho. `AUTORIDADE NT\SERVICO DE REDE` e
+`NT AUTHORITY\NetworkService` foram confirmados como o mesmo SID S-1-5-20; depois de
+gravar o alias canonico, o servico iniciou. Resultado final: Running / Automatic (delayed),
+runner online e listener em `Listening for Jobs`.
+
+10. Workflow remoto
+
+Resultado: PENDING — exige publicar as mudancas atuais da branch antes do disparo.
