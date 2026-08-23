@@ -68,8 +68,12 @@ Servico: actions.runner.danilofranco1990-githubgalaxy.DANILOPC-gu-reference-gpu.
 O primeiro start retornou Windows 1068 porque o alias localizado de NetworkService tentou
 usar NETLOGON num computador em grupo de trabalho. `AUTORIDADE NT\SERVICO DE REDE` e
 `NT AUTHORITY\NetworkService` foram confirmados como o mesmo SID S-1-5-20; depois de
-gravar o alias canonico, o servico iniciou. Resultado final: Running / Automatic (delayed),
-runner online e listener em `Listening for Jobs`.
+gravar o alias canonico, o servico iniciou.
+
+O benchmark pelo servico (Session 0) falhou a validacao de shader WebGL. Estado final:
+servico `Stopped` / `Manual`; `run.cmd` ativo como Danilo na sessao grafica 1; runner
+online e listener em `Listening for Jobs`. Esse e o unico modo aceito para a referencia
+ANGLE / Direct3D11 nesta maquina.
 
 10. Workflow remoto
 

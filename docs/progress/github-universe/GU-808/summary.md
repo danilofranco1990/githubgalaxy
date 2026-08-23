@@ -41,14 +41,19 @@ formam gate de hardware.
 - Runner: `DANILOPC-gu-reference-gpu` (GitHub runner id 2)
 - Versao: 2.336.0, pacote Windows x64 com SHA-256 oficial verificado
 - Labels: `self-hosted`, `Windows`, `X64`, `gu-reference-gpu`
-- Servico: inicio automatico atrasado, estado `Running`
-- Conta: `NT AUTHORITY\NetworkService` (SID `S-1-5-20`)
-- Listener: sessao criada e `Listening for Jobs` em 2026-08-23
+- Servico: instalado para `NT AUTHORITY\NetworkService` (SID `S-1-5-20`), mas
+  `Manual` / `Stopped`
+- Listener de medicao: `run.cmd` como `Danilo`, sessao grafica 1, `Listening for Jobs`
 
 O nome canonico da conta foi necessario porque o instalador gravou o alias localizado
 `AUTORIDADE NT\SERVICO DE REDE`; neste Windows em grupo de trabalho o Service Control
 Manager tentou resolver esse texto via `NETLOGON` e retornou 1068. A troca de alias nao
 mudou a identidade nem elevou privilegios: ambos resolvem para o SID `S-1-5-20`.
+
+Uma tentativa pelo servico em Session 0 chegou ao Chromium, mas falhou a validacao dos
+shaders (`VALIDATE_STATUS false`). O gate usa obrigatoriamente a sessao grafica: somente
+ela fornece o renderer ANGLE / Direct3D11 da GTX 1660. O workflow usa `cmd` para os passos
+de shell sem enfraquecer a politica PowerShell da maquina.
 
 ## Criterio -> evidencia
 
