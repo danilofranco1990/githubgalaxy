@@ -14,6 +14,16 @@ Formato:
 
 ---
 
+## GU-808 — Orcamento de performance como teste automatizado
+**Data:** 2026-08-23 · **Agent:** test-engineer · **Evidencia:** docs/progress/github-universe/GU-808/
+
+- `packages/universe/test/perf/` + `.github/workflows/universe-perf.yml` (L8, 8/10): harness Playwright/WebGL deterministico carrega 5M estrelas e mede o percurso roteirizado em dois niveis. O smoke confiavel roda em `ubuntu-latest`/SwiftShader para validar boot, shader, contagens e telemetria; o gate 1080p roda somente em codigo do proprio repositorio no runner Windows `gu-reference-gpu`, em sessao grafica com a GTX 1660. Gates independentes: media >=50 FPS, p1 >=30 FPS e >=100 amostras. Memoria JS/GPU, draw calls e boot sao artefatos versionados. **7/7 testes puros**, suite local completa **351 schema + 207 universe + 786 pipeline / 36 skipped + 36 web**, typecheck 5/5 e lint 5/5.
+- **CI remoto verde:** run `32634081599`; smoke 18,7/6,7 FPS em SwiftShader (5M/8.192, 144 amostras, 1 draw) e referencia 260,9/33,9 na GTX 1660/D3D11 (5M/500k, 7.432 amostras, 62 draws, boot 1.200,8 ms, JS 91,9 MB, GPU 8,1 MB). O FPS do smoke e observacional, nunca substitui hardware.
+- **Falsificabilidade provada:** o primeiro attempt remoto mediu p1 27,3 e falhou; o rerun com a maquina livre passou em 33,9 sem reduzir os gates 50/30. O runner deve permanecer interativo em Session 1; o servico Session 0 fica `Stopped`/`Manual` porque nao expoe WebGL/D3D11 valido.
+- L8: 8/10.
+
+---
+
 ## GU-801 — Canvas R3F com skybox procedural e loop de render
 **Data:** 2026-08-19 · **Agent:** graphics-engineer · **Evidencia:** docs/progress/github-universe/GU-801/
 

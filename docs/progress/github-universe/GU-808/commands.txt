@@ -77,4 +77,25 @@ ANGLE / Direct3D11 nesta maquina.
 
 10. Workflow remoto
 
-Resultado: PENDING — exige publicar as mudancas atuais da branch antes do disparo.
+gh run watch 32634081599 --repo danilofranco1990/githubgalaxy
+Resultado final: PASS — smoke e reference-gpu verdes.
+
+Smoke job 97181406999 (ubuntu-latest / SwiftShader):
+- 5.000.000 carregadas; 8.192 visiveis; 144 amostras; 1 draw call
+- FPS medio 18,7; p1 6,7 (observacionais, sem gate de hardware)
+- boot 885,5 ms; heap JS 87,5 MB; GPU estimada 0,1 MB
+- artifact id 9491832969
+
+Reference job 97181406768 (DANILOPC / GTX 1660 / D3D11):
+- 5.000.000 carregadas; 500.000 visiveis; 7.432 amostras; 62 draw calls
+- FPS medio 260,9; p1 33,9 — PASS nos gates 50/30
+- boot 1.200,8 ms; heap JS 91,9 MB; GPU estimada 8,1 MB
+- artifact id 9491870955
+
+O primeiro attempt mediu 256,1/27,3 e falhou corretamente no p1. O rerun acima passou
+com a maquina livre, sem alterar os limites. URL:
+https://github.com/danilofranco1990/githubgalaxy/actions/runs/32634081599
+
+CI comum no mesmo SHA:
+- push run 32634079292: lint/typecheck/test e schema PASS
+- PR run 32634081590: lint/typecheck/test e schema PASS

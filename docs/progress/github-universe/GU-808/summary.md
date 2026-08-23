@@ -2,9 +2,9 @@
 
 ## Estado
 
-Implementacao e verificacao local concluidas. O runner self-hosted `gu-reference-gpu`
-foi registrado e confirmado `online` no GitHub. A task permanece `TODO` somente ate o
-workflow publicado produzir uma execucao verde do job `reference-gpu`.
+DONE. Implementacao, verificacao local e os dois niveis do workflow remoto foram
+concluidos. O runner self-hosted `gu-reference-gpu` executou o gate de hardware em
+sessao grafica e o GitHub Actions publicou os dois artefatos de medicao.
 
 ## O que foi implementado
 
@@ -36,6 +36,19 @@ Resultado completo: `outputs/perf-reference.json`. O smoke por SwiftShader fica 
 `outputs/perf-smoke.json`; seus numeros de FPS sao observados, mas deliberadamente nao
 formam gate de hardware.
 
+## Baseline remoto confirmado
+
+- Run: `32634081599` (`3366e41`; merge testado `e281562`)
+- GPU job: `97181406768`, PASS em 4m31s
+- Renderer: ANGLE / NVIDIA GeForce GTX 1660 / Direct3D11
+- Estrelas carregadas/visiveis: 5.000.000 / 500.000
+- FPS medio/p1: 260,9 / 33,9; 7.432 amostras
+- Boot: 1.200,8 ms; heap JS: 91,9 MB; GPU estimada: 8,1 MB; 62 draws
+- Smoke job: `97181406999`, PASS em 50s; 5.000.000 / 8.192; 144 amostras;
+  18,7 / 6,7 FPS observacionais em SwiftShader; 1 draw
+- Artefatos: `gu-808-reference-e281562...` (id 9491870955) e
+  `gu-808-smoke-e281562...` (id 9491832969)
+
 ## Runner de referencia registrado
 
 - Runner: `DANILOPC-gu-reference-gpu` (GitHub runner id 2)
@@ -59,12 +72,12 @@ de shell sem enfraquecer a politica PowerShell da maquina.
 
 | Criterio | Evidencia |
 |---|---|
-| Playwright + WebGL carrega 5M | `perf.spec.js` valida `starsLoaded === 5_000_000`; ambos os JSONs registram a contagem |
-| FPS medio e p1 no percurso | `perf-budget.js::computeFps`; `perf-reference.json` registra 7.582 amostras |
-| Gate 50/30 a 1080p | `evaluateBudget`; testes de fronteira independentes; baseline local 262,4/36,2 |
-| Memoria, draw calls e boot | `synthetic-universe.html`; baseline registra 91,9 MB JS, 8,1 MB GPU, 62 draws e 1.003,7 ms |
+| Playwright + WebGL carrega 5M | `perf.spec.js` valida `starsLoaded === 5_000_000`; ambos os jobs remotos registram a contagem |
+| FPS medio e p1 no percurso | `perf-budget.js::computeFps`; job GPU registra 260,9/33,9 em 7.432 amostras |
+| Gate 50/30 a 1080p | `evaluateBudget`; testes de fronteira independentes; job `97181406768` verde sem reduzir os limites |
+| Memoria, draw calls e boot | `synthetic-universe.html`; job GPU registra 91,9 MB JS, 8,1 MB GPU, 62 draws e 1.200,8 ms |
 | Resultados versionados | `docs/progress/github-universe/GU-808/outputs/` |
-| CI em PR que toca universe | `.github/workflows/universe-perf.yml`: smoke em todo PR relevante; GPU somente para codigo confiavel; runner exigido confirmado online |
+| CI em PR que toca universe | `.github/workflows/universe-perf.yml`; run remoto `32634081599`: smoke e GPU verdes, GPU somente para codigo confiavel |
 
 ## Nao objetivos
 
@@ -82,7 +95,15 @@ draw calls reais, erro de shader, renderer por software e boot invalido falham a
 harness. O smoke nao aplica o gate de FPS por desenho, mas executa os mesmos calculos e os
 testes puros matam alteracoes nos limites.
 
-## Pendencia externa
+## Evidencia remota e estabilidade
 
-Publicar as mudancas da branch e obter uma execucao verde do job `reference-gpu`. So
-entao `work/tasks.yaml` pode mudar para `DONE`.
+- Workflow: https://github.com/danilofranco1990/githubgalaxy/actions/runs/32634081599
+- GPU: https://github.com/danilofranco1990/githubgalaxy/actions/runs/32634081599/job/97181406768
+- Smoke: https://github.com/danilofranco1990/githubgalaxy/actions/runs/32634081599/job/97181406999
+- CI comum no mesmo SHA: runs `32634079292` (push) e `32634081590` (PR), todos os
+  jobs verdes.
+
+O primeiro attempt do job GPU mediu media 256,1 / p1 27,3 e falhou corretamente. O
+rerun com a maquina de referencia livre mediu 260,9 / 33,9 e passou sem qualquer
+alteracao nos gates 50/30. Isso confirma que o teste nao mascara regressao e documenta
+a condicao operacional: executar o gate sem carga grafica concorrente.

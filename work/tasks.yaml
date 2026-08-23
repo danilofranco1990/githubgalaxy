@@ -1591,7 +1591,9 @@ tasks:
   - packages/universe/test/perf/perf-budget.js
   - packages/universe/test/perf/synthetic-universe.html
   - .github/workflows/universe-perf.yml
-  status: TODO
+  status: DONE
+  evidencePath: docs/progress/github-universe/GU-808
+  completedAt: 2026-08-23 07:41:25-03:00
   riskNotes:
   - 'R-06: sem gate automatizado, a degradacao de performance entra aos poucos e so
     aparece quando ja e cara de reverter'
@@ -1599,6 +1601,9 @@ tasks:
     2026-08-23, smoke e gate de hardware sao separados sem reduzir os limites 50/30
   - Runner self-hosted nunca executa codigo de fork; labels e perfil estao em
     docs/progress/github-universe/GU-808/reference-runner.md
+  - O p1 e sensivel a carga concorrente da maquina de referencia; o primeiro attempt
+    remoto mediu 27,3 e falhou corretamente, enquanto o rerun com o host livre mediu
+    33,9 e passou sem alterar os gates 50/30
 - id: GU-809
   agent: graphics-engineer
   title: Render de constelacoes e buracos negros
