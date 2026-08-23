@@ -58,6 +58,11 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Windows, X64, gu-reference-gpu]
     timeout-minutes: 15
+    # The service account keeps the machine PowerShell execution policy intact. Use
+    # cmd for generated run-step scripts instead of weakening that host-level policy.
+    defaults:
+      run:
+        shell: cmd
     steps:
       - uses: actions/checkout@v4
 
